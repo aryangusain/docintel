@@ -141,3 +141,29 @@ def test_status_500_in_400_body_is_retried() -> None:
 )
 def test_effective_status(response: httpx.Response, expected: int) -> None:
     assert effective_status(response) == expected
+
+
+def test_download_returns_bytes_from_the_object_path() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, content=b"%PDF-data")
+
+    storage, _ = make_storage(handler)
+    assert storage.download("u/d/f.pdf") == b"%PDF-data"
+    assert seen[0].method == "GET"
+    assert seen[0].url.path == "/storage/v1/object/documents/u/d/f.pdf"
+
+
+def test_download_retries_5xx_then_succeeds() -> None:
+    responses = iter([httpx.Response(503), httpx.Response(200, content=b"ok")])
+    storage, sleeps = make_storage(lambda _: next(responses))
+    assert storage.download("p") == b"ok"
+    assert len(sleeps) == 1
+
+
+def test_download_of_missing_object_is_an_error() -> None:
+    storage, _ = make_storage(lambda _: httpx.Response(400, json={"statusCode": "404"}))
+    with pytest.raises(StorageUnavailableError):
+        storage.download("gone")

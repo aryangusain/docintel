@@ -20,6 +20,7 @@ from app.core.errors import (
     StorageUnavailableError,
 )
 from app.ingestion.delete import delete_document
+from app.ingestion.pipeline import IndexingWorker
 from app.ingestion.upload import register_upload
 from app.ingestion.validate import MIB
 
@@ -59,6 +60,13 @@ def get_file_storage(request: Request) -> FileStorage:
     return storage
 
 
+def get_indexer(request: Request) -> IndexingWorker:
+    indexer = getattr(request.app.state, "indexer", None)
+    if indexer is None:
+        raise RepositoryUnavailableError("indexing is not configured")
+    return indexer
+
+
 def read_capped(stream: BinaryIO, max_bytes: int) -> bytes:
     """Read at most ``max_bytes + 1`` bytes; one byte over the limit means 413."""
     # shortcut: Starlette has already spooled the (Content-Length-capped) body to a temp
@@ -78,6 +86,7 @@ def upload_document(
     settings: Annotated[Settings, Depends(get_settings)],
     repository: Annotated[DocumentRepository, Depends(get_document_repository)],
     storage: Annotated[FileStorage, Depends(get_file_storage)],
+    indexer: Annotated[IndexingWorker, Depends(get_indexer)],
 ) -> DocumentResponse:
     data = read_capped(file.file, settings.max_file_size_mb * MIB)
     record = register_upload(
@@ -88,6 +97,7 @@ def upload_document(
         repository=repository,
         storage=storage,
     )
+    indexer.enqueue(record.id)  # only once the file is stored; the 201 still says 'pending'
     return DocumentResponse.model_validate(record)
 
 

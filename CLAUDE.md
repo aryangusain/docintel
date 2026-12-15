@@ -22,11 +22,13 @@ Modular monolith. Backend packages are independent and communicate through typed
 backend/app/
   api/         # routers, dependencies, auth, rate limiting
   core/        # config (single RetrievalConfig), logging, errors
-  ingestion/   # validate, parse, clean, chunk, embed, store
+  ingestion/   # validate, parse, clean, chunk, background indexing worker
   retrieval/   # dense, keyword, rrf, rerank, filters, dedup, budget
   generation/  # prompts, injection defense, streaming, citation validation, abstention
   evaluation/  # golden dataset loader, metrics, runner, ablations
   db/          # schema, migrations, queries
+  storage/     # Supabase Storage client (implements core FileStorage)
+  embedding/   # FastEmbed model + tokenizer (implements core Embedder; shared by ingestion and retrieval)
 backend/tests/{unit,integration}/
 frontend/src/  # pages: auth, library, chat, playground, evaluation; src/test/ for test setup
 eval/          # golden_dataset.json, sample_corpus/

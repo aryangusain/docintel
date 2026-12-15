@@ -1,10 +1,12 @@
 """Postgres implementation of DocumentRepository (psycopg 3, raw SQL, no ORM).
 
-Every query filters by user_id inside the SQL (rule 2). The backend connects as a
-role that bypasses RLS, so these filters are the primary access control.
+Every user-facing query filters by user_id inside the SQL (rule 2). The backend connects
+as a role that bypasses RLS, so these filters are the primary access control. The indexing
+methods are keyed by a document id the backend itself queued; chunks take their user_id from
+the locked document row, never from a caller.
 """
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from uuid import UUID
 
@@ -14,7 +16,7 @@ from psycopg.rows import class_row
 from psycopg_pool import ConnectionPool
 
 from app.core.config import Settings
-from app.core.documents import DocumentRecord, InsertResult, NewDocument
+from app.core.documents import DocumentRecord, InsertResult, NewChunk, NewDocument
 from app.core.errors import (
     DocumentLimitError,
     DuplicateDocumentError,
@@ -42,6 +44,23 @@ select id, user_id, filename, mime_type, size_bytes, page_count, storage_path,
 from public.documents
 where user_id = %s
 order by created_at desc
+"""
+
+_CLAIM = """
+update public.documents
+set status = 'indexing', error_message = null
+where id = %s and status = 'pending'
+returning id, user_id, filename, mime_type, size_bytes, page_count, storage_path,
+          content_hash, status, error_message, created_at, updated_at
+"""
+
+# Schema-qualified cast: the vector type lives in the extensions schema, which may not be on
+# the pooler's search_path. The column's vector(384) typmod enforces the dimension.
+_INSERT_CHUNK = """
+insert into public.chunks
+  (document_id, user_id, chunk_index, page_number, section, char_start, char_end, text,
+   token_count, embedding)
+values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::extensions.vector)
 """
 
 _GET = """
@@ -75,13 +94,17 @@ class PostgresDocumentRepository:
     def __init__(self, pool: ConnectionPool, settings: Settings) -> None:
         self._pool = pool
         self._timeout_ms = str(round(settings.db_timeout_seconds * 1000))
+        self._insert_timeout_ms = str(round(settings.db_insert_timeout_seconds * 1000))
         self._retries = settings.external_max_retries
 
     @contextmanager
-    def _transaction(self) -> Iterator[psycopg.Connection]:
+    def _transaction(self, timeout_ms: str | None = None) -> Iterator[psycopg.Connection]:
         with self._pool.connection() as conn, conn.transaction():
             # Per-transaction (is_local=true): startup options may not survive the pooler.
-            conn.execute("select set_config('statement_timeout', %s, true)", (self._timeout_ms,))
+            conn.execute(
+                "select set_config('statement_timeout', %s, true)",
+                (timeout_ms or self._timeout_ms,),
+            )
             yield conn
 
     def insert_pending(self, doc: NewDocument, max_docs: int) -> InsertResult:
@@ -173,8 +196,91 @@ class PostgresDocumentRepository:
 
         self._with_retries(run)
 
+    def claim_pending(self, document_id: UUID) -> DocumentRecord | None:
+        # Not retried: if the claim committed but the reply was lost, a retry would find the
+        # row 'indexing' and skip it. The caller marks the row failed instead.
+        try:
+            with self._transaction() as conn:
+                cur = conn.cursor(row_factory=class_row(DocumentRecord))
+                return cur.execute(_CLAIM, (document_id,)).fetchone()
+        except _UNAVAILABLE as exc:
+            raise RepositoryUnavailableError(f"claim failed: {type(exc).__name__}") from exc
+
+    def save_chunks(self, document_id: UUID, title: str | None, chunks: list[NewChunk]) -> bool:
+        def run() -> bool:
+            with self._transaction(self._insert_timeout_ms) as conn:
+                # Lock first: a concurrent DELETE waits for this commit (then cascades to the
+                # chunks), or has already removed the row and nothing is written.
+                row = conn.execute(
+                    "select user_id, status from public.documents where id = %s for update",
+                    (document_id,),
+                ).fetchone()
+                if row is None:
+                    return False
+                user_id, status = row
+                if status == "ready":
+                    return True  # an earlier attempt committed; only its reply was lost
+                if status != "indexing":
+                    return False
+                with conn.cursor() as cur:
+                    cur.executemany(
+                        _INSERT_CHUNK,
+                        [
+                            (
+                                document_id,
+                                user_id,
+                                c.chunk_index,
+                                c.page_number,
+                                c.section,
+                                c.char_start,
+                                c.char_end,
+                                c.text,
+                                c.token_count,
+                                _vector_literal(c.embedding),
+                            )
+                            for c in chunks
+                        ],
+                    )
+                conn.execute(
+                    "update public.documents set status = 'ready', error_message = null, "
+                    "title = %s where id = %s",
+                    (title, document_id),
+                )
+                return True
+
+        # Safe to retry: the status check above turns a replay into a no-op.
+        return self._with_retries(run)
+
+    def mark_failed(self, document_id: UUID, message: str) -> None:
+        def run() -> None:
+            with self._transaction() as conn:
+                conn.execute(
+                    "update public.documents set status = 'failed', error_message = %s "
+                    "where id = %s and status in ('pending', 'indexing')",
+                    (message, document_id),
+                )
+
+        self._with_retries(run)
+
+    def fail_interrupted(self, message: str) -> int:
+        def run() -> int:
+            with self._transaction() as conn:
+                cur = conn.execute(
+                    "update public.documents set status = 'failed', error_message = %s "
+                    "where status in ('pending', 'indexing')",
+                    (message,),
+                )
+                return cur.rowcount
+
+        return self._with_retries(run)
+
     def _with_retries[T](self, fn: Callable[[], T]) -> T:
         try:
             return call_with_retries(fn, retries=self._retries, retry_on=_UNAVAILABLE)
         except _UNAVAILABLE as exc:
             raise RepositoryUnavailableError(f"query failed: {type(exc).__name__}") from exc
+
+
+def _vector_literal(values: Sequence[float]) -> str:
+    """pgvector text input, e.g. ``[0.1,-0.2]``."""
+    return "[" + ",".join(repr(float(v)) for v in values) + "]"

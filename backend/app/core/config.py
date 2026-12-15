@@ -67,6 +67,8 @@ class Settings(BaseSettings):
 
     # Timeouts and bounded retries for Postgres and Supabase Storage (rule 6)
     db_timeout_seconds: float = Field(default=5, gt=0)
+    # The chunk insert of one document can be thousands of rows: longer than one query.
+    db_insert_timeout_seconds: float = Field(default=60, gt=0)
     storage_timeout_seconds: float = Field(default=10, gt=0)
     external_max_retries: int = Field(default=2, ge=0)
 
@@ -86,9 +88,11 @@ class Settings(BaseSettings):
     max_pdf_pages: int = Field(default=50, gt=0)
     max_docs_per_user: int = Field(default=10, gt=0)
 
-    # Chunking (index-time, so not part of RetrievalConfig)
+    # Chunking and indexing (index-time, so not part of RetrievalConfig)
     chunk_size_tokens: int = Field(default=512, gt=0)
     chunk_overlap_tokens: int = Field(default=64, ge=0)
+    max_chunks_per_document: int = Field(default=1000, gt=0)
+    embedding_batch_size: int = Field(default=32, gt=0)
 
     # Retrieval defaults; spec values live once, in RetrievalConfig
     dense_candidates: int = _RETRIEVAL_DEFAULTS.dense_candidates

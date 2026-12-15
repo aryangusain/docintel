@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 import app.main as main_module
 from app.api.auth import AuthenticatedUser, get_current_user
-from app.api.documents import get_document_repository, get_file_storage
+from app.api.documents import get_document_repository, get_file_storage, get_indexer
 from app.core.config import Settings, get_settings
 from app.core.documents import DocumentRecord, InsertResult, NewDocument
 from app.core.errors import (
@@ -110,8 +110,17 @@ class FakeStorage:
         self.objects.pop(path, None)
 
 
+class FakeIndexer:
+    def __init__(self) -> None:
+        self.queued: list[UUID] = []
+
+    def enqueue(self, document_id: UUID) -> None:
+        self.queued.append(document_id)
+
+
 class Env:
     def __init__(self) -> None:
+        self.indexer = FakeIndexer()
         self.settings = Settings(_env_file=None, gemini_model="test-model", max_file_size_mb=1)  # type: ignore[call-arg]
         self.repo = FakeRepository()
         self.storage = FakeStorage()
@@ -133,6 +142,7 @@ def client(env: Env, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
     )
     app.dependency_overrides[get_document_repository] = lambda: env.repo
     app.dependency_overrides[get_file_storage] = lambda: env.storage
+    app.dependency_overrides[get_indexer] = lambda: env.indexer
     yield TestClient(app)
 
 
@@ -176,6 +186,7 @@ def test_happy_path(client: TestClient, env: Env) -> None:
     assert re.fullmatch(rf"{USER_A}/{row.id}/{uuid_re}\.txt", row.storage_path)
     assert "Notes" not in row.storage_path
     assert env.storage.objects == {row.storage_path: TEXT}
+    assert env.indexer.queued == [row.id]  # queued for background indexing
 
 
 def test_oversize_upload_is_413(client: TestClient, env: Env) -> None:
@@ -200,6 +211,7 @@ def test_duplicate_is_409_with_existing_id(client: TestClient, env: Env) -> None
     resp = upload(client, name="renamed.txt")
     assert resp.status_code == 409
     assert resp.json()["document_id"] == first["id"]
+    assert env.indexer.queued == [UUID(first["id"])]
     assert len(env.repo.rows) == 1
     assert len(env.storage.objects) == 1
 
@@ -238,6 +250,7 @@ def test_storage_failure_removes_row_and_object(client: TestClient, env: Env) ->
     assert resp.status_code == 503
     assert env.repo.rows == {}
     assert env.storage.objects == {}
+    assert env.indexer.queued == []
 
 
 def test_storage_failure_still_deletes_replaced_object(client: TestClient, env: Env) -> None:

@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from functools import partial
 from typing import Annotated
 from uuid import UUID
 
@@ -15,8 +16,12 @@ from app.api.errors import register_error_handlers
 from app.api.limits import MULTIPART_OVERHEAD_BYTES, UploadSizeLimitMiddleware
 from app.core.config import get_settings
 from app.db.documents import PostgresDocumentRepository, create_pool
+from app.embedding.fastembed import FastEmbedEmbedder
+from app.ingestion.pipeline import IndexingWorker, index_document, recover_interrupted
 from app.ingestion.validate import MIB
 from app.storage.supabase import create_storage
+
+WORKER_STOP_TIMEOUT_SECONDS = 5
 
 
 class MeResponse(BaseModel):
@@ -34,12 +39,30 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if settings.supabase_url and settings.supabase_secret_key.get_secret_value()
         else None
     )
+    repository = PostgresDocumentRepository(pool, settings) if pool else None
+    indexer: IndexingWorker | None = None
+    if repository is not None and storage is not None:
+        recover_interrupted(repository)  # before the worker starts and requests arrive
+        embedder = FastEmbedEmbedder(settings.embedding_model, settings.embedding_batch_size)
+        indexer = IndexingWorker(
+            partial(
+                index_document,
+                repository=repository,
+                storage=storage,
+                embedder=embedder,
+                settings=settings,
+            )
+        )
+        indexer.start()
     # Unset resources make the document endpoints answer 503 (see app.api.documents).
-    app.state.document_repository = PostgresDocumentRepository(pool, settings) if pool else None
+    app.state.document_repository = repository
     app.state.file_storage = storage
+    app.state.indexer = indexer
     try:
         yield
     finally:
+        if indexer is not None:
+            indexer.stop(WORKER_STOP_TIMEOUT_SECONDS)  # before the pool and client close
         if pool is not None:
             pool.close()
         if storage is not None:

@@ -50,6 +50,21 @@ class InsertResult(BaseModel):
     replaced_storage_path: str | None = None
 
 
+class NewChunk(BaseModel):
+    """One embedded chunk, ready to insert. user_id is not here: it comes from the document row."""
+
+    model_config = ConfigDict(frozen=True)
+
+    chunk_index: int
+    page_number: int | None
+    section: str | None
+    char_start: int
+    char_end: int
+    text: str
+    token_count: int
+    embedding: list[float]
+
+
 class DocumentRepository(Protocol):
     def insert_pending(self, doc: NewDocument, max_docs: int) -> InsertResult:
         """Atomically enforce duplicate + per-user limit rules and insert a 'pending' row.
@@ -65,9 +80,37 @@ class DocumentRepository(Protocol):
     def delete(self, user_id: UUID, document_id: UUID) -> None: ...
 
 
+class IndexingRepository(Protocol):
+    """Status transitions for the background indexer, keyed by the queued document id."""
+
+    def claim_pending(self, document_id: UUID) -> DocumentRecord | None:
+        """Atomically move 'pending' to 'indexing'. None if gone or not pending."""
+        ...
+
+    def save_chunks(self, document_id: UUID, title: str | None, chunks: list[NewChunk]) -> bool:
+        """In one transaction: lock the row, insert all chunks, set 'ready'.
+
+        Writes nothing and returns False if the row is gone or no longer 'indexing'. Returns
+        True if it is already 'ready' (a retry after a commit whose reply was lost).
+        """
+        ...
+
+    def mark_failed(self, document_id: UUID, message: str) -> None:
+        """Set 'failed' with a user-facing message if still 'pending' or 'indexing'."""
+        ...
+
+    def fail_interrupted(self, message: str) -> int:
+        """Set every 'pending'/'indexing' row to 'failed'; returns how many."""
+        ...
+
+
 class FileStorage(Protocol):
     def upload(self, path: str, data: bytes, content_type: str) -> None:
         """Store bytes at ``path``. Raises StorageUnavailableError."""
+        ...
+
+    def download(self, path: str) -> bytes:
+        """Return the bytes at ``path``. Raises StorageUnavailableError (also if missing)."""
         ...
 
     def delete(self, path: str) -> None:

@@ -58,27 +58,33 @@ class SupabaseStorage:
             headers={"Content-Type": content_type, "x-upsert": "true"},
         )
 
+    def download(self, path: str) -> bytes:
+        # A missing object (e.g. deleted during indexing) is an error here, not success.
+        return self._request("GET", f"/object/{self._bucket}/{path}").content
+
     def delete(self, path: str) -> None:
         self._request("DELETE", f"/object/{self._bucket}/{path}", missing_ok=True)
 
     def close(self) -> None:
         self._client.close()
 
-    def _request(self, method: str, url: str, *, missing_ok: bool = False, **kwargs: Any) -> None:
-        def attempt() -> None:
+    def _request(
+        self, method: str, url: str, *, missing_ok: bool = False, **kwargs: Any
+    ) -> httpx.Response:
+        def attempt() -> httpx.Response:
             try:
                 response = self._client.request(method, url, **kwargs)
             except httpx.TransportError as exc:  # timeouts, connection errors
                 raise _RetryableError(type(exc).__name__) from exc
             status = effective_status(response)
             if status < 300 or (missing_ok and status == 404):
-                return
+                return response
             if status >= 500:
                 raise _RetryableError(f"status {status}")
             raise StorageUnavailableError(f"storage {method} failed with status {status}")
 
         try:
-            call_with_retries(
+            return call_with_retries(
                 attempt, retries=self._retries, retry_on=(_RetryableError,), sleep=self._sleep
             )
         except _RetryableError as exc:
