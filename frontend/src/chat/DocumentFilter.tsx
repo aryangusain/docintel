@@ -41,7 +41,7 @@ export function DocumentFilter({ ready, selected, onChange, onOpen }: Props) {
   return (
     <details
       ref={ref}
-      className="relative"
+      className="absolute"
       onToggle={(e) => {
         const isOpen = e.currentTarget.open
         setOpen(isOpen)
@@ -60,7 +60,7 @@ export function DocumentFilter({ ready, selected, onChange, onOpen }: Props) {
         {ready.map((doc) => (
           <label
             key={doc.id}
-            className="flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1 hover:bg-surface"
+            className="flex cursor-pointer items-center gap-2 text-sm rounded-sm px-2 py-1 hover:bg-surface"
           >
             <input
               type="checkbox"
