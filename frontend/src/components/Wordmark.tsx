@@ -1,6 +1,10 @@
 /** The product name, shared by the app shell and the login page so both sit at the same inset. */
-export function Wordmark() {
-  return <span className="text-lg font-semibold tracking-tight md:px-2.5">DocIntel</span>
+export function Wordmark({ inset = true }: { inset?: boolean }) {
+  return (
+    <span className={`text-lg font-semibold tracking-tight ${inset ? 'md:px-2.5' : ''}`}>
+      DocIntel
+    </span>
+  )
 }
 
 /** Same padding as the app shell's sidebar / top bar. */

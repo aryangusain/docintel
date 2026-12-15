@@ -5,7 +5,7 @@ import { AppRoutes } from '../App'
 import { emitAuth, makeSession, resetAuth, supabase } from '../test/supabaseMock'
 import { AuthProvider } from './AuthProvider'
 import { nextAuthState, type AuthState } from './context'
-import { ACCOUNT_EXISTS, CONFIRM_EMAIL } from './LoginPage'
+import { ACCOUNT_EXISTS, CONFIRM_EMAIL, LINK_EXPIRED, LINK_INVALID } from './LoginPage'
 
 vi.mock('../lib/supabase', () => import('../test/supabaseMock'))
 
@@ -82,7 +82,7 @@ describe('login page', () => {
     expect(supabase.auth.signUp).toHaveBeenCalledWith({
       email: 'ada@example.com',
       password: 'secret123',
-      options: { emailRedirectTo: window.location.origin },
+      options: { emailRedirectTo: `${window.location.origin}/login` },
     })
   })
 
@@ -118,6 +118,29 @@ describe('login page', () => {
     })
     await signUp()
     expect(await screen.findByRole('alert')).toHaveTextContent('Password is too weak')
+  })
+})
+
+describe('email confirmation link', () => {
+  it('sends a confirmed, signed-in user from /login to /documents', async () => {
+    resetAuth(makeSession('user-1'))
+    fetchMock.mockResolvedValue(new Response('[]', { status: 200 }))
+    renderApp('/login')
+    expect(await screen.findByRole('heading', { name: 'Documents' })).toBeInTheDocument()
+  })
+
+  it.each([
+    [
+      '/login#error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired',
+      LINK_EXPIRED,
+    ],
+    ['/login?error=access_denied&error_code=otp_expired', LINK_EXPIRED],
+    ['/login#error=server_error&error_description=Call+0800+now', LINK_INVALID],
+  ])('explains a failed link (%s) in our own words', async (path, message) => {
+    resetAuth(null)
+    renderApp(path)
+    expect(await screen.findByRole('alert')).toHaveTextContent(message)
+    expect(screen.queryByText(/Call 0800/)).not.toBeInTheDocument()
   })
 })
 

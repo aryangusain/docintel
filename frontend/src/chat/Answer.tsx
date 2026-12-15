@@ -1,4 +1,5 @@
 import { FormattedAnswer } from './FormattedAnswer'
+import { citationMarker } from './marker'
 import { PANEL_ID, SourcePanel } from './SourcePanel'
 import { sourceLabel, type Citation, type QA } from './types'
 
@@ -14,9 +15,6 @@ interface Props {
   onClose: () => void
 }
 
-const marker = (active: boolean) =>
-  `data whitespace-nowrap rounded-sm px-0.5 ${active ? 'bg-evidence text-bg' : 'text-evidence'}`
-
 /** One question and its answer. Only the answer is formatted; nothing is ever HTML. */
 export function Answer({ qa, openN, inlinePanel, onToggle, onClose }: Props) {
   const working = qa.status === 'searching' || qa.status === 'streaming'
@@ -27,7 +25,7 @@ export function Answer({ qa, openN, inlinePanel, onToggle, onClose }: Props) {
     <button
       key={key}
       type="button"
-      className={`${marker(c.n === openN)} hover:underline`}
+      className={`${citationMarker(c.n === openN)} hover:underline`}
       aria-label={`Source ${c.n}: ${sourceLabel(c)}`}
       aria-expanded={c.n === openN}
       aria-controls={c.n === openN ? PANEL_ID : undefined}
@@ -78,7 +76,7 @@ export function Answer({ qa, openN, inlinePanel, onToggle, onClose }: Props) {
                     aria-controls={c.n === openN ? PANEL_ID : undefined}
                     onClick={(e) => onToggle(c.n, e.currentTarget)}
                   >
-                    <span className={marker(c.n === openN)}>[{c.n}]</span> {sourceLabel(c)}
+                    <span className={citationMarker(c.n === openN)}>[{c.n}]</span> {sourceLabel(c)}
                   </button>
                 </li>
               ))}

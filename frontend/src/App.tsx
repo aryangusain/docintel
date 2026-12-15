@@ -7,6 +7,7 @@ import { SHELL_INSET, Wordmark } from './components/Wordmark'
 import { ChatPage } from './chat/ChatPage'
 import { ChatProvider } from './chat/ChatProvider'
 import { DocumentsPage } from './documents/DocumentsPage'
+import { LandingPage } from './landing/LandingPage'
 import { supabase } from './lib/supabase'
 
 function Loading() {
@@ -100,6 +101,7 @@ function LoginRoute() {
 export function AppRoutes() {
   return (
     <Routes>
+      <Route path="/" element={<LandingPage />} />
       <Route path="/login" element={<LoginRoute />} />
       <Route element={<RequireAuth />}>
         <Route path="/documents" element={<DocumentsPage />} />

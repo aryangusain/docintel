@@ -1,4 +1,6 @@
 import { useId, useRef, useState, type FormEvent } from 'react'
+import { useLocation, useSearchParams } from 'react-router-dom'
+import { ExampleAnswer } from '../components/ExampleAnswer'
 import { SHELL_INSET, Wordmark } from '../components/Wordmark'
 import { supabase } from '../lib/supabase'
 
@@ -7,13 +9,31 @@ type Outcome = 'confirm' | 'exists' | null
 
 export const CONFIRM_EMAIL = 'Check your email to confirm your account.'
 export const ACCOUNT_EXISTS = 'An account with this email already exists.'
+export const LINK_EXPIRED =
+  'This confirmation link has expired or was already used. Log in if you confirmed your account, or create it again to get a new link.'
+export const LINK_INVALID =
+  'This confirmation link is not valid. Log in, or create your account again to get a new link.'
+
+/**
+ * A failed email link returns here with error details in the hash (implicit flow) or the
+ * query (PKCE). Only our own wording is shown: the URL's error_description can be crafted.
+ */
+function linkError(search: string, hash: string): string | null {
+  const params = [new URLSearchParams(search), new URLSearchParams(hash.replace(/^#/, ''))]
+  const code = params.map((p) => p.get('error_code')).find(Boolean)
+  const error = params.map((p) => p.get('error')).find(Boolean)
+  if (!code && !error) return null
+  return code === 'otp_expired' ? LINK_EXPIRED : LINK_INVALID
+}
 
 export function LoginPage() {
-  const [mode, setMode] = useState<Mode>('login')
+  const [params] = useSearchParams()
+  const location = useLocation()
+  const [mode, setMode] = useState<Mode>(params.get('mode') === 'signup' ? 'signup' : 'login')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(() => linkError(location.search, location.hash))
   const [outcome, setOutcome] = useState<Outcome>(null)
   const passwordRef = useRef<HTMLInputElement>(null)
   const id = useId()
@@ -32,7 +52,8 @@ export function LoginPage() {
         const { data, error } = await supabase.auth.signUp({
           email,
           password,
-          options: { emailRedirectTo: window.location.origin },
+          // /login sends a confirmed (signed-in) user on to /documents and explains a bad link.
+          options: { emailRedirectTo: `${window.location.origin}/login` },
         })
         // With email confirmation on, an existing email returns a user with no identities.
         if (
@@ -149,33 +170,5 @@ export function LoginPage() {
         <ExampleAnswer />
       </aside>
     </div>
-  )
-}
-
-/** Static illustration of the product, not real data. */
-function ExampleAnswer() {
-  return (
-    <figure className="max-w-md">
-      <figcaption className="text-small text-muted">Example</figcaption>
-      <div className="mt-3 rounded-md border border-divider bg-bg p-5">
-        <p className="text-small text-muted">How long is the pump covered by the warranty?</p>
-        <p className="mt-2">
-          The pump is covered for 24 months from the date of purchase
-          <span className="data ml-1 text-evidence">[1]</span>.
-        </p>
-        <div className="mt-4 border-t border-divider pt-4">
-          <p className="data text-muted">
-            <span className="text-evidence">[1]</span> pump-manual.pdf, page 12
-          </p>
-          <p className="mt-2 text-small text-muted">
-            Section 7. Warranty.{' '}
-            <mark className="rounded-sm bg-evidence px-0.5 text-bg">
-              The manufacturer warrants the pump for 24 months from the date of purchase
-            </mark>{' '}
-            against defects in materials and workmanship.
-          </p>
-        </div>
-      </div>
-    </figure>
   )
 }
