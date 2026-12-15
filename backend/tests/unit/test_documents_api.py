@@ -309,9 +309,11 @@ def delete(client: TestClient, document_id: object) -> Any:
     return client.delete(f"/api/documents/{document_id}")
 
 
-def test_delete_removes_row_and_object(client: TestClient, env: Env) -> None:
-    doc = upload(client).json()
-    resp = delete(client, doc["id"])
+@pytest.mark.parametrize("status", ["pending", "indexing", "ready", "failed"])
+def test_delete_removes_row_and_object(client: TestClient, env: Env, status: str) -> None:
+    row = env.repo.add(USER_A, TEXT, status, f"{USER_A}/{status}/doc.txt")
+    env.storage.objects[row.storage_path] = TEXT
+    resp = delete(client, row.id)
     assert resp.status_code == 204
     assert resp.content == b""
     assert env.repo.rows == {}
@@ -346,6 +348,11 @@ def test_delete_storage_failure_is_503_and_keeps_row(client: TestClient, env: En
     assert delete(client, doc["id"]).status_code == 503
     assert UUID(doc["id"]) in env.repo.rows
     assert len(env.storage.objects) == 1
+
+    env.storage.fail_delete = False
+    assert delete(client, doc["id"]).status_code == 204
+    assert env.repo.rows == {}
+    assert env.storage.objects == {}
 
 
 def test_delete_row_failure_is_503_then_retry_works(client: TestClient, env: Env) -> None:
