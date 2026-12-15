@@ -127,7 +127,6 @@ class Settings(BaseSettings):
             "supabase_url": self.supabase_url,
             "supabase_anon_key": self.supabase_anon_key,
             "supabase_service_role_key": self.supabase_service_role_key.get_secret_value(),
-            "supabase_jwt_secret": self.supabase_jwt_secret.get_secret_value(),
             "database_url": self.database_url.get_secret_value(),
             "gemini_api_key": self.gemini_api_key.get_secret_value(),
         }

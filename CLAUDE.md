@@ -77,6 +77,7 @@ docker compose up --build
 - Errors: typed domain exceptions mapped to HTTP errors in one place. No bare `except`.
 - Secrets only via env vars. Keep `.env.example` current. Never read or commit `.env`.
 - DB changes only via numbered SQL migrations in `backend/app/db/migrations/`. The human applies them in the Supabase SQL editor; never ask for the database password.
+- Auth: Supabase JWTs are verified locally against the project's JWKS (ES256/RS256, algorithms pinned, never HS256). SUPABASE_JWT_SECRET is unused. Required claims: exp, sub (UUID), aud=authenticated, iss=<SUPABASE_URL>/auth/v1, role=authenticated. Fail closed on any error. Never log tokens.
 - Dependencies: after adding a package, update `backend/requirements.txt` (pinned) or `frontend/package.json` AND the lockfile, so CI (`npm ci`, `pip install -r`) works on Linux.
 - Tests accompany every new module. Mock Gemini in unit tests; never call real LLM APIs in CI.
 - CI must stay green: ruff, pytest (unit), eslint, prettier, vitest, build.
