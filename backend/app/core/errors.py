@@ -31,6 +31,13 @@ class DuplicateDocumentError(Exception):
         self.existing_id = existing_id
 
 
+class DocumentNotFoundError(Exception):
+    """No such document for this user. One fixed message, so others' ids can't be probed."""
+
+    def __init__(self) -> None:
+        super().__init__("Document not found.")
+
+
 class DocumentLimitError(Exception):
     """The user has reached the maximum number of documents."""
 

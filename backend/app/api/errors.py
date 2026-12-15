@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from app.core.errors import (
     AuthenticationError,
     DocumentLimitError,
+    DocumentNotFoundError,
     DuplicateDocumentError,
     FileTooLargeError,
     InvalidDocumentError,
@@ -25,6 +26,7 @@ _CLIENT_ERRORS: dict[type[Exception], int] = {
     UnsupportedFileTypeError: 415,
     InvalidDocumentError: 422,
     DocumentLimitError: 403,
+    DocumentNotFoundError: 404,
 }
 
 

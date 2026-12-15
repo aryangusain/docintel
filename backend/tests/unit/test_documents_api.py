@@ -59,6 +59,10 @@ class FakeRepository:
     def list_for_user(self, user_id: UUID) -> list[DocumentRecord]:
         return [r for r in self.rows.values() if r.user_id == user_id]
 
+    def get_for_user(self, user_id: UUID, document_id: UUID) -> DocumentRecord | None:
+        row = self.rows.get(document_id)
+        return row if row is not None and row.user_id == user_id else None
+
     def delete(self, user_id: UUID, document_id: UUID) -> None:
         if self.fail_delete:
             raise RepositoryUnavailableError("OperationalError")
@@ -146,6 +150,7 @@ def test_upload_without_token_is_401(env: Env, monkeypatch: pytest.MonkeyPatch) 
     client = TestClient(app)
     assert upload(client).status_code == 401
     assert client.get("/api/documents").status_code == 401
+    assert client.delete(f"/api/documents/{uuid.uuid4()}").status_code == 401
 
 
 # --- upload -------------------------------------------------------------------
@@ -295,3 +300,85 @@ def test_list_only_shows_callers_documents(client: TestClient, env: Env) -> None
     a_list = client.get("/api/documents").json()
     assert [d["id"] for d in a_list] == [a_doc["id"]]
     assert all("storage_path" not in d and "content_hash" not in d for d in a_list)
+
+
+# --- delete -------------------------------------------------------------------
+
+
+def delete(client: TestClient, document_id: object) -> Any:
+    return client.delete(f"/api/documents/{document_id}")
+
+
+def test_delete_removes_row_and_object(client: TestClient, env: Env) -> None:
+    doc = upload(client).json()
+    resp = delete(client, doc["id"])
+    assert resp.status_code == 204
+    assert resp.content == b""
+    assert env.repo.rows == {}
+    assert env.storage.objects == {}
+
+
+def test_delete_unknown_id_is_404(client: TestClient) -> None:
+    resp = delete(client, uuid.uuid4())
+    assert resp.status_code == 404
+    assert resp.json() == {"detail": "Document not found."}
+
+
+def test_delete_other_users_document_is_identical_404(client: TestClient, env: Env) -> None:
+    b_doc = env.repo.add(USER_B, TEXT, "ready", f"{USER_B}/x/x.txt")
+    env.storage.objects[b_doc.storage_path] = TEXT
+
+    unknown = delete(client, uuid.uuid4())
+    other = delete(client, b_doc.id)
+    assert other.status_code == unknown.status_code == 404
+    assert other.content == unknown.content
+    assert b_doc.id in env.repo.rows
+    assert env.storage.objects == {b_doc.storage_path: TEXT}
+
+
+def test_delete_malformed_id_is_422(client: TestClient) -> None:
+    assert delete(client, "not-a-uuid").status_code == 422
+
+
+def test_delete_storage_failure_is_503_and_keeps_row(client: TestClient, env: Env) -> None:
+    doc = upload(client).json()
+    env.storage.fail_delete = True
+    assert delete(client, doc["id"]).status_code == 503
+    assert UUID(doc["id"]) in env.repo.rows
+    assert len(env.storage.objects) == 1
+
+
+def test_delete_row_failure_is_503_then_retry_works(client: TestClient, env: Env) -> None:
+    doc = upload(client).json()
+    env.repo.fail_delete = True
+    assert delete(client, doc["id"]).status_code == 503
+    assert UUID(doc["id"]) in env.repo.rows
+    assert env.storage.objects == {}
+
+    env.repo.fail_delete = False
+    assert delete(client, doc["id"]).status_code == 204
+    assert env.repo.rows == {}
+
+
+def test_delete_pending_row_without_object_is_204(client: TestClient, env: Env) -> None:
+    row = env.repo.add(USER_A, TEXT, "pending", f"{USER_A}/never/uploaded.txt")
+    assert delete(client, row.id).status_code == 204
+    assert env.repo.rows == {}
+
+
+def test_delete_frees_a_slot_in_the_limit(client: TestClient, env: Env) -> None:
+    rows = [
+        env.repo.add(USER_A, f"doc {i}".encode(), "ready", f"p{i}")
+        for i in range(env.settings.max_docs_per_user)
+    ]
+    assert upload(client).status_code == 403
+    assert delete(client, rows[0].id).status_code == 204
+    assert upload(client).status_code == 201
+
+
+def test_deleted_file_can_be_uploaded_again(client: TestClient, env: Env) -> None:
+    first = upload(client).json()
+    assert delete(client, first["id"]).status_code == 204
+    second = upload(client)
+    assert second.status_code == 201
+    assert second.json()["id"] != first["id"]

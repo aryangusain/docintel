@@ -44,6 +44,13 @@ where user_id = %s
 order by created_at desc
 """
 
+_GET = """
+select id, user_id, filename, mime_type, size_bytes, page_count, storage_path,
+       content_hash, status, error_message, created_at, updated_at
+from public.documents
+where id = %s and user_id = %s
+"""
+
 
 def create_pool(settings: Settings) -> ConnectionPool:
     """Open a pool without waiting: a DB outage at startup must not block the app."""
@@ -122,7 +129,7 @@ class PostgresDocumentRepository:
 
             # Known gap: a crash, or a commit whose reply is lost, before the storage
             # upload leaves a 'pending' row with no file, and re-uploading it returns 409.
-            # Accepted for now; the DELETE endpoint (next task) is the way to recover.
+            # Accepted for now; the DELETE endpoint is the way to recover.
             cur = conn.cursor(row_factory=class_row(DocumentRecord))
             record = cur.execute(_INSERT, doc.model_dump()).fetchone()
             if record is None:
@@ -145,6 +152,14 @@ class PostgresDocumentRepository:
             with self._transaction() as conn:
                 cur = conn.cursor(row_factory=class_row(DocumentRecord))
                 return cur.execute(_LIST, (user_id,)).fetchall()
+
+        return self._with_retries(run)
+
+    def get_for_user(self, user_id: UUID, document_id: UUID) -> DocumentRecord | None:
+        def run() -> DocumentRecord | None:
+            with self._transaction() as conn:
+                cur = conn.cursor(row_factory=class_row(DocumentRecord))
+                return cur.execute(_GET, (document_id, user_id)).fetchone()
 
         return self._with_retries(run)
 

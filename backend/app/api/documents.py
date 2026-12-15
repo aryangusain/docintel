@@ -1,4 +1,4 @@
-"""Document upload and listing endpoints.
+"""Document upload, listing and deletion endpoints.
 
 Sync (``def``) handlers: FastAPI runs them in its threadpool, which suits the sync
 psycopg pool, httpx client and the CPU-bound validation.
@@ -19,6 +19,7 @@ from app.core.errors import (
     RepositoryUnavailableError,
     StorageUnavailableError,
 )
+from app.ingestion.delete import delete_document
 from app.ingestion.upload import register_upload
 from app.ingestion.validate import MIB
 
@@ -96,3 +97,18 @@ def list_documents(
     repository: Annotated[DocumentRepository, Depends(get_document_repository)],
 ) -> list[DocumentResponse]:
     return [DocumentResponse.model_validate(r) for r in repository.list_for_user(user.user_id)]
+
+
+@router.delete("/{document_id}", status_code=204)
+def delete_document_endpoint(
+    document_id: UUID,
+    user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    repository: Annotated[DocumentRepository, Depends(get_document_repository)],
+    storage: Annotated[FileStorage, Depends(get_file_storage)],
+) -> None:
+    delete_document(
+        user_id=user.user_id,  # always from the token, never from the request
+        document_id=document_id,
+        repository=repository,
+        storage=storage,
+    )
