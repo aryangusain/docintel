@@ -7,7 +7,6 @@ SECRET_ENV = {
     "SUPABASE_URL": "https://example.supabase.co",
     "SUPABASE_ANON_KEY": "anon-value",
     "SUPABASE_SECRET_KEY": "sb_secret_test-value",
-    "SUPABASE_JWT_SECRET": "jwt-value",
     "DATABASE_URL": "postgresql://u:p@localhost:5432/db",
     "GEMINI_API_KEY": "gemini-value",
 }
@@ -154,7 +153,7 @@ def test_overlap_must_be_smaller_than_chunk(clean_env: pytest.MonkeyPatch) -> No
         make_settings()
 
 
-SECRET_FIELDS = ("database_url", "supabase_secret_key", "supabase_jwt_secret", "gemini_api_key")
+SECRET_FIELDS = ("database_url", "supabase_secret_key", "gemini_api_key")
 
 
 def test_secret_fields_are_secretstr() -> None:
@@ -167,7 +166,6 @@ def test_secrets_not_in_repr(clean_env: pytest.MonkeyPatch) -> None:
     values = {
         "DATABASE_URL": "postgresql://user:db-pass-5f2a@db.example:5432/postgres",
         "SUPABASE_SECRET_KEY": "sb_secret_key-7c1e",
-        "SUPABASE_JWT_SECRET": "jwt-secret-91bd",
         "GEMINI_API_KEY": "gemini-key-3d8f",
     }
     for key, value in values.items():
@@ -214,3 +212,8 @@ def test_startup_check_passes_in_production_with_all_secrets(
 
 def test_startup_check_skipped_outside_production() -> None:
     make_settings().validate_for_startup()
+
+
+def test_there_is_no_jwt_secret_setting() -> None:
+    # Tokens are verified against the JWKS (ES256/RS256); a shared secret is never used.
+    assert not any("jwt" in name for name in Settings.model_fields)

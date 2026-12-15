@@ -82,8 +82,11 @@ async def query(
 ) -> StreamingResponse:
     start = time.perf_counter()
     # Before any retrieval or LLM work. Counted even if no chunks match (decision 2).
-    if not await asyncio.to_thread(usage.consume_query, user.user_id, settings.daily_query_quota):
+    allowed = await asyncio.to_thread(usage.consume_query, user.user_id, settings.daily_query_quota)
+    quota_ms = (time.perf_counter() - start) * 1000
+    if not allowed:
         raise QuotaExceededError()
+    start = time.perf_counter()
     chunks = await asyncio.to_thread(
         retriever.retrieve,
         user.user_id,  # always from the token, never from the request
@@ -93,14 +96,24 @@ async def query(
     )
     retrieval_ms = (time.perf_counter() - start) * 1000
     return StreamingResponse(
-        _sse(answer_events(body.question, chunks, llm), user.user_id, len(chunks), retrieval_ms),
+        _sse(
+            answer_events(body.question, chunks, llm),
+            user.user_id,
+            len(chunks),
+            quota_ms,
+            retrieval_ms,
+        ),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 
 async def _sse(
-    events: AsyncIterator[AnswerEvent], user_id: UUID, chunk_count: int, retrieval_ms: float
+    events: AsyncIterator[AnswerEvent],
+    user_id: UUID,
+    chunk_count: int,
+    quota_ms: float,
+    retrieval_ms: float,
 ) -> AsyncIterator[bytes]:
     start = time.perf_counter()
     first_token_ms: float | None = None
@@ -122,14 +135,15 @@ async def _sse(
                 yield f"event: {event.event}\ndata: {data}\n\n".encode()
     finally:
         logger.info(
-            "query user=%s outcome=%s chunks=%d retrieval_ms=%.0f first_token_ms=%s "
+            "query user=%s outcome=%s chunks=%d quota_ms=%.0f retrieval_ms=%.0f first_token_ms=%s "
             "total_ms=%.0f citations=%d invalid_citations=%d",
             user_id,
             outcome,
             chunk_count,
+            quota_ms,
             retrieval_ms,
             "-" if first_token_ms is None else f"{first_token_ms:.0f}",
-            retrieval_ms + (time.perf_counter() - start) * 1000,
+            quota_ms + retrieval_ms + (time.perf_counter() - start) * 1000,
             cited,
             invalid,
         )

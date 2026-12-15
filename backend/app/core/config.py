@@ -61,7 +61,6 @@ class Settings(BaseSettings):
     supabase_url: str = ""
     supabase_anon_key: str = ""
     supabase_secret_key: SecretStr = SecretStr("")  # sb_secret_..., sent as apikey; not a JWT
-    supabase_jwt_secret: SecretStr = SecretStr("")
     database_url: SecretStr = SecretStr("")
     supabase_storage_bucket: str = "documents"  # must match 002_storage_bucket.sql
 

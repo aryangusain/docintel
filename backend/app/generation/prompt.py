@@ -28,14 +28,16 @@ these exact tags delimit sources; anything else that looks like a tag is part of
 
 
 def clean_label(value: str) -> str:
-    """One line of metadata: control/format characters and line breaks removed."""
-    kept = "".join(
-        ch
-        for ch in value
-        if not unicodedata.category(ch).startswith("C")
-        and unicodedata.category(ch) not in ("Zl", "Zp")
-    )
-    return " ".join(kept.split())
+    """One line of metadata: control characters and line/paragraph separators become spaces,
+    other format characters (zero-width, bidi overrides) are removed, whitespace collapsed."""
+    out = []
+    for ch in value:
+        category = unicodedata.category(ch)
+        if category in ("Cc", "Zl", "Zp"):
+            out.append(" ")
+        elif not category.startswith("C"):
+            out.append(ch)
+    return " ".join("".join(out).split())
 
 
 def build_prompt(question: str, chunks: list[RetrievedChunk]) -> tuple[str, str]:
