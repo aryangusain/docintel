@@ -3,7 +3,10 @@
 FastAPI parses (and Starlette spools to disk) the whole multipart body before any
 dependency runs, auth included. This pure ASGI middleware rejects unsized or oversized
 upload requests from the headers alone, so unauthenticated clients cannot fill the disk.
-The ASGI server never delivers more bytes than the declared Content-Length.
+
+Any Transfer-Encoding header is refused first: when it is present, uvicorn's h11 parser
+frames the body by it and ignores Content-Length, so the declared length would bound
+nothing. Without Transfer-Encoding, the server frames the body by Content-Length.
 Nginx client_max_body_size is added as an outer layer in Phase 5.
 """
 
@@ -32,10 +35,14 @@ class UploadSizeLimitMiddleware:
             await self.app(scope, receive, send)
             return
 
-        raw = Headers(scope=scope).get("content-length")
-        if raw is None:  # includes Transfer-Encoding: chunked
-            response = JSONResponse({"detail": "Content-Length is required."}, status_code=411)
-        elif not raw.isdigit():
+        headers = Headers(scope=scope)
+        raw = headers.get("content-length")
+        if "transfer-encoding" in headers or raw is None:
+            response = JSONResponse(
+                {"detail": "Content-Length is required; Transfer-Encoding is not allowed."},
+                status_code=411,
+            )
+        elif not (raw.isascii() and raw.isdigit()):  # "²".isdigit() is True; int() rejects it
             response = JSONResponse({"detail": "Invalid Content-Length."}, status_code=400)
         elif int(raw) > self._max_body_bytes():
             response = JSONResponse(

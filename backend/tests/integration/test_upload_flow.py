@@ -23,13 +23,18 @@ pytestmark = pytest.mark.integration
 @pytest.fixture
 def settings() -> Settings:
     s = Settings()  # type: ignore[call-arg]
-    if not (
-        s.database_url.get_secret_value()
-        and s.supabase_url
-        and s.supabase_secret_key.get_secret_value()
-        and os.environ.get("INTEGRATION_TEST_USER_ID")
-    ):
-        pytest.skip("integration settings not configured")
+    required = {
+        "DATABASE_URL": s.database_url.get_secret_value(),
+        "SUPABASE_URL": s.supabase_url,
+        "SUPABASE_SECRET_KEY": s.supabase_secret_key.get_secret_value(),
+        # Settings reads .env without exporting it, so this one must be a shell variable.
+        "INTEGRATION_TEST_USER_ID (shell env, not .env)": os.environ.get(
+            "INTEGRATION_TEST_USER_ID", ""
+        ),
+    }
+    missing = [name for name, value in required.items() if not value.strip()]
+    if missing:
+        pytest.skip(f"integration settings missing: {', '.join(missing)}")
     return s
 
 

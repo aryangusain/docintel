@@ -59,6 +59,14 @@ async def run(s: Scope) -> Recorder:
         pytest.param({"content_length": str(LIMIT + 1)}, 413, id="oversized"),
         pytest.param({"content_length": "abc"}, 400, id="invalid"),
         pytest.param({"content_length": "-5"}, 400, id="negative"),
+        pytest.param({"content_length": "²"}, 400, id="non-ascii-digit"),
+        pytest.param({"transfer_encoding": "chunked"}, 411, id="chunked"),
+        pytest.param(
+            {"content_length": "10", "transfer_encoding": "chunked"}, 411, id="length-and-chunked"
+        ),
+        pytest.param(
+            {"content_length": "10", "transfer_encoding": "identity"}, 411, id="any-te-value"
+        ),
     ],
 )
 async def test_rejected_before_body_or_app(headers: dict[str, str], status: int) -> None:
