@@ -1,0 +1,184 @@
+import io
+
+import docx
+import pymupdf
+import pytest
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+
+import app.ingestion.parse as parse_module
+from app.core.errors import InvalidDocumentError
+from app.ingestion.parse import NO_TEXT, TOO_LONG, UNREADABLE, clean_text, parse_document
+from app.ingestion.validate import MIME_TYPES, decode_text
+
+PDF, DOCX, TXT = MIME_TYPES["pdf"], MIME_TYPES["docx"], MIME_TYPES["txt"]
+
+
+def make_pdf(pages: list[str], title: str | None = None) -> bytes:
+    doc = pymupdf.open()
+    for text in pages:
+        page = doc.new_page()
+        if text:
+            page.insert_textbox(pymupdf.Rect(50, 50, 550, 800), text)
+    if title:
+        doc.set_metadata({"title": title})
+    data = doc.tobytes()
+    doc.close()
+    return data
+
+
+def docx_bytes(document: docx.document.Document) -> bytes:
+    buffer = io.BytesIO()
+    document.save(buffer)
+    return buffer.getvalue()
+
+
+def section_texts(parsed: parse_module.ParsedDocument) -> list[str]:
+    return [parsed.text[s.start : s.end] for s in parsed.sections]
+
+
+def test_clean_text_removes_what_postgres_rejects_and_keeps_words_apart() -> None:
+    raw = "a\x00b\ud800c\r\nd\re\ff\vg  \n\n\n\nh\x07"
+    assert clean_text(raw) == "abc\nd\ne\nf\ng\n\nh"
+
+
+def test_pdf_one_section_per_page_with_1_based_numbers() -> None:
+    parsed = parse_document(make_pdf(["First page", "", "Third page"], title="My Title"), PDF)
+    assert [s.page_number for s in parsed.sections] == [1, 3]  # blank page skipped
+    assert section_texts(parsed) == ["First page", "Third page"]
+    assert parsed.text == "First page\n\nThird page"
+    assert parsed.title == "My Title"
+    assert parsed.page_count == 3
+    assert all(s.heading is None for s in parsed.sections)
+
+
+def test_pdf_two_columns_are_not_interleaved() -> None:
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_textbox(pymupdf.Rect(50, 50, 280, 400), "Left one\nLeft two\nLeft three")
+    page.insert_textbox(pymupdf.Rect(320, 50, 550, 400), "Right one\nRight two\nRight three")
+    data = doc.tobytes()
+    doc.close()
+    text = parse_document(data, PDF).text
+    assert text.index("Left three") < text.index("Right one")
+
+
+def test_scanned_like_pdf_has_no_extractable_text() -> None:
+    with pytest.raises(InvalidDocumentError) as exc:
+        parse_document(make_pdf(["", ""]), PDF)
+    assert str(exc.value) == NO_TEXT
+
+
+def test_corrupt_pdf_is_unreadable() -> None:
+    with pytest.raises(InvalidDocumentError) as exc:
+        parse_document(b"%PDF-1.7 garbage", PDF)
+    assert str(exc.value) == UNREADABLE
+
+
+def test_docx_sections_follow_headings_in_document_order() -> None:
+    document = docx.Document()
+    document.core_properties.title = "Handbook"
+    document.add_paragraph("Preface text.")
+    document.add_heading("Chapter 1", level=1)
+    document.add_paragraph("Intro paragraph.")
+    table = document.add_table(rows=2, cols=2)
+    for r, row in enumerate(table.rows):
+        for c, cell in enumerate(row.cells):
+            cell.text = f"r{r}c{c}"
+    document.add_paragraph("After table.")
+    document.add_heading("Chapter 2", level=1)
+    document.add_paragraph("Second body.")
+
+    parsed = parse_document(docx_bytes(document), DOCX)
+    assert [s.heading for s in parsed.sections] == [None, "Chapter 1", "Chapter 2"]
+    assert section_texts(parsed) == [
+        "Preface text.",
+        "Chapter 1\nIntro paragraph.\nr0c0 | r0c1\nr1c0 | r1c1\nAfter table.",
+        "Chapter 2\nSecond body.",
+    ]
+    assert all(s.page_number is None for s in parsed.sections)
+    assert parsed.title == "Handbook"
+    assert parsed.page_count is None
+
+
+def test_docx_heading_followed_by_heading_folds_into_next_section() -> None:
+    document = docx.Document()
+    document.add_heading("Part I", level=1)
+    document.add_heading("Chapter 1", level=2)
+    document.add_paragraph("Body.")
+    parsed = parse_document(docx_bytes(document), DOCX)
+    assert [s.heading for s in parsed.sections] == ["Chapter 1"]
+    assert section_texts(parsed) == ["Part I\nChapter 1\nBody."]
+
+
+def test_docx_huge_grid_span_is_read_once() -> None:
+    document = docx.Document()
+    table = document.add_table(rows=1, cols=1)
+    table.rows[0].cells[0].text = "merged"
+    tc_pr = table._tbl.tr_lst[0].tc_lst[0].get_or_add_tcPr()
+    span = OxmlElement("w:gridSpan")
+    span.set(qn("w:val"), "3000000")
+    tc_pr.append(span)
+    parsed = parse_document(docx_bytes(document), DOCX)
+    assert parsed.text == "merged"
+
+
+def test_docx_without_text_fails() -> None:
+    document = docx.Document()
+    document.add_paragraph("   ")
+    with pytest.raises(InvalidDocumentError) as exc:
+        parse_document(docx_bytes(document), DOCX)
+    assert str(exc.value) == NO_TEXT
+
+
+def test_txt_is_decoded_with_the_validation_decoder_and_is_one_section() -> None:
+    data = "Le café était très agréable.\r\nDeuxième ligne.\n".encode("latin-1")
+    parsed = parse_document(data, TXT)
+    assert parsed.text == clean_text(decode_text(data))  # one decode path, same guess
+    assert "\r" not in parsed.text
+    assert [(s.start, s.end, s.page_number, s.heading) for s in parsed.sections] == [
+        (0, len(parsed.text), None, None)
+    ]
+
+
+def test_txt_utf8_bom_is_dropped() -> None:
+    parsed = parse_document("﻿hello world".encode(), TXT)
+    assert parsed.text == "hello world"
+
+
+def test_txt_with_nul_is_rejected_by_the_shared_decoder() -> None:
+    with pytest.raises(InvalidDocumentError):
+        parse_document(b"abc\x00def", TXT)
+
+
+def test_unknown_mime_type_is_unreadable() -> None:
+    with pytest.raises(InvalidDocumentError) as exc:
+        parse_document(b"x", "image/png")
+    assert str(exc.value) == UNREADABLE
+
+
+@pytest.mark.parametrize("kind", ["pdf", "docx", "txt"])
+def test_text_cap_stops_extraction(kind: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(parse_module, "MAX_TEXT_CHARS", 50)
+    if kind == "pdf":
+        data, mime = make_pdf(["x" * 30] * 5), PDF
+    elif kind == "docx":
+        document = docx.Document()
+        for _ in range(5):
+            document.add_paragraph("y" * 30)
+        data, mime = docx_bytes(document), DOCX
+    else:
+        data, mime = b"z" * 51, TXT
+    with pytest.raises(InvalidDocumentError) as exc:
+        parse_document(data, mime)
+    assert str(exc.value) == TOO_LONG
+
+
+def test_section_offsets_index_the_cleaned_text() -> None:
+    document = docx.Document()
+    document.add_paragraph("Alpha  \n\n\n\nbeta")
+    document.add_heading("Next", level=1)
+    document.add_paragraph("Gamma")
+    parsed = parse_document(docx_bytes(document), DOCX)
+    assert section_texts(parsed) == ["Alpha\n\nbeta", "Next\nGamma"]
+    assert parsed.text[parsed.sections[1].start - 2 : parsed.sections[1].start] == "\n\n"

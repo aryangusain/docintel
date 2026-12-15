@@ -114,11 +114,12 @@ def _detect_type(data: bytes) -> str:
         return "pdf"
     if data.startswith(_ZIP_MAGIC):
         return "docx"  # confirmed (or rejected) by _check_docx
-    _check_text(data)
+    decode_text(data)
     return "txt"
 
 
-def _check_text(data: bytes) -> None:
+def decode_text(data: bytes) -> str:
+    """Decode a TXT upload. Validation and parsing share this so they always agree."""
     if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
         raise UnsupportedFileTypeError(_UTF16)
     if _FORBIDDEN_TEXT_BYTES.search(data):
@@ -126,12 +127,13 @@ def _check_text(data: bytes) -> None:
             raise UnsupportedFileTypeError(_UTF16)
         raise UnsupportedFileTypeError(_UNSUPPORTED)
     try:
-        data.decode("utf-8-sig")
-        return
+        return data.decode("utf-8-sig")
     except UnicodeDecodeError:
         pass
-    if charset_normalizer.from_bytes(data).best() is None:
+    best = charset_normalizer.from_bytes(data).best()
+    if best is None:
         raise UnsupportedFileTypeError("The text encoding is not recognized; save it as UTF-8.")
+    return str(best)
 
 
 def _looks_like_utf16(data: bytes) -> bool:
