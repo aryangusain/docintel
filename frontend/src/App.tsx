@@ -1,5 +1,5 @@
 import { FileText, LogOut, MessageSquare } from 'lucide-react'
-import { BrowserRouter, Navigate, NavLink, Outlet, Route, Routes } from 'react-router-dom'
+import { BrowserRouter, Navigate, NavLink, Outlet, Route, Routes, useMatch } from 'react-router-dom'
 import { AuthProvider } from './auth/AuthProvider'
 import { useAuth, type AuthUser } from './auth/context'
 import { LoginPage } from './auth/LoginPage'
@@ -29,10 +29,11 @@ const NAV = [
 ]
 
 function ProtectedLayout({ user }: { user: AuthUser }) {
+  const chat = useMatch('/chat') !== null
   return (
-    <div className="min-h-screen md:flex">
+    <div className="flex h-dvh flex-col md:flex-row">
       <header
-        className={`flex items-center gap-3 border-b border-divider bg-surface ${SHELL_INSET} md:sticky md:top-0 md:h-screen md:w-56 md:shrink-0 md:flex-col md:items-stretch md:gap-6 md:border-r md:border-b-0`}
+        className={`flex items-center gap-3 border-b border-divider bg-surface ${SHELL_INSET} md:h-full md:w-56 md:shrink-0 md:flex-col md:items-stretch md:gap-6 md:border-r md:border-b-0`}
       >
         <Wordmark />
         <nav aria-label="Main" className="flex gap-1 md:flex-col">
@@ -60,8 +61,15 @@ function ProtectedLayout({ user }: { user: AuthUser }) {
           </button>
         </div>
       </header>
-      <main className="min-w-0 flex-1 px-4 py-6 sm:px-8 md:py-8">
-        <div className="mx-auto max-w-5xl">
+      {/* The page area scrolls, not the window; the chat page manages its own scrolling. */}
+      <main
+        className={
+          chat
+            ? 'min-h-0 min-w-0 flex-1 overflow-hidden'
+            : 'min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-6 sm:px-8 md:py-8'
+        }
+      >
+        <div className={chat ? 'h-full' : 'mx-auto max-w-5xl'}>
           <ChatProvider>
             <Outlet />
           </ChatProvider>

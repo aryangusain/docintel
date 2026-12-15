@@ -12,7 +12,7 @@ import { Link } from 'react-router-dom'
 import { Square } from 'lucide-react'
 import { listDocuments, type DocumentItem } from '../documents/api'
 import { useMediaQuery } from '../lib/useMediaQuery'
-import { Answer } from './Answer'
+import { Answer, type ToggleCitation } from './Answer'
 import { useChat } from './context'
 import { DocumentFilter } from './DocumentFilter'
 import { SourcePanel } from './SourcePanel'
@@ -47,6 +47,8 @@ export function ChatPage() {
   const [open, setOpen] = useState<{ qaId: string; n: number } | null>(null)
   const wide = useMediaQuery('(min-width: 1024px)')
   const atBottom = useRef(true)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const openerRef = useRef<HTMLElement | null>(null)
   const inputId = useId()
 
   const applyDocuments = useCallback((all: DocumentItem[]) => {
@@ -64,19 +66,33 @@ export function ChatPage() {
     return () => controller.abort()
   }, [applyDocuments])
 
-  useEffect(() => {
-    const onScroll = () => {
-      const doc = document.documentElement
-      atBottom.current = window.innerHeight + window.scrollY >= doc.scrollHeight - 48
-    }
-    window.addEventListener('scroll', onScroll, { passive: true })
-    return () => window.removeEventListener('scroll', onScroll)
+  function onScroll() {
+    const el = scrollRef.current
+    if (el) atBottom.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 48
+  }
+
+  // Only the conversation scrolls. Follow the answer only when the user is at the bottom.
+  useLayoutEffect(() => {
+    const el = scrollRef.current
+    if (el && atBottom.current) el.scrollTop = el.scrollHeight
+  }, [qas])
+
+  const closeSource = useCallback(() => {
+    setOpen(null)
+    if (openerRef.current?.isConnected) openerRef.current.focus() // back to the citation
   }, [])
 
-  // Follow the answer only when the user is already at the bottom.
-  useLayoutEffect(() => {
-    if (atBottom.current) window.scrollTo({ top: document.documentElement.scrollHeight })
-  }, [qas])
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      // The document filter menu handles its own Escape.
+      if (e.key === 'Escape' && !(e.target as Element | null)?.closest?.('details[open]')) {
+        closeSource()
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [open, closeSource])
 
   const noReadyDocs = Array.isArray(ready) && ready.length === 0
   const canAsk = !busy && !noReadyDocs && question.trim().length > 0
@@ -97,103 +113,118 @@ export function ChatPage() {
     submit()
   }
 
-  const toggle = (qaId: string) => (n: number) =>
-    setOpen((cur) => (cur?.qaId === qaId && cur.n === n ? null : { qaId, n }))
+  const toggle =
+    (qaId: string): ToggleCitation =>
+    (n, opener) => {
+      openerRef.current = opener
+      if (open?.qaId === qaId && open.n === n) closeSource()
+      else setOpen({ qaId, n })
+    }
   const openCitation =
     open && qas.find((qa) => qa.id === open.qaId)?.citations.find((c) => c.n === open.n)
 
   return (
-    <div className="lg:grid lg:grid-cols-[minmax(0,70ch)_minmax(0,1fr)] lg:gap-8">
-      <section
-        aria-labelledby="chat-heading"
-        className="flex min-h-[calc(100dvh-7rem)] max-w-[70ch] flex-col md:min-h-[calc(100dvh-4rem)]"
-      >
-        <h1 id="chat-heading" className="text-title font-semibold">
-          Chat
-        </h1>
+    <div className="flex h-full min-h-0">
+      <section aria-labelledby="chat-heading" className="flex min-w-0 flex-1 flex-col">
+        <div
+          ref={scrollRef}
+          onScroll={onScroll}
+          data-conversation=""
+          className="min-h-0 flex-1 overflow-y-auto"
+        >
+          <div className="mx-auto max-w-[70ch] px-4 pt-6 pb-10 text-base sm:px-8 md:pt-8">
+            <h1 id="chat-heading" className="text-title font-semibold">
+              Chat
+            </h1>
 
-        <div className="flex-1 py-4">
-          {qas.length === 0 &&
-            (noReadyDocs ? (
-              <p className="text-muted">
-                You have no documents ready to search.{' '}
-                <Link to="/documents" className="text-info underline underline-offset-2">
-                  Upload one on the Documents page
-                </Link>
-                .
-              </p>
-            ) : (
-              ready !== null && (
-                <p className="text-muted">
-                  Ask a question about your documents. Each answer lists the passages it cites.
-                </p>
-              )
-            ))}
-          {qas.map((qa) => (
-            <Answer
-              key={qa.id}
-              qa={qa}
-              openN={open?.qaId === qa.id ? open.n : null}
-              inlinePanel={!wide}
-              onToggle={toggle(qa.id)}
-            />
-          ))}
+            <div className="mt-6 space-y-10">
+              {qas.length === 0 &&
+                (noReadyDocs ? (
+                  <p className="text-muted">
+                    You have no documents ready to search.{' '}
+                    <Link to="/documents" className="text-info underline underline-offset-2">
+                      Upload one on the Documents page
+                    </Link>
+                    .
+                  </p>
+                ) : (
+                  ready !== null && (
+                    <p className="text-muted">
+                      Ask a question about your documents. Each answer lists the passages it cites.
+                    </p>
+                  )
+                ))}
+              {qas.map((qa) => (
+                <Answer
+                  key={qa.id}
+                  qa={qa}
+                  openN={open?.qaId === qa.id ? open.n : null}
+                  inlinePanel={!wide}
+                  onToggle={toggle(qa.id)}
+                  onClose={closeSource}
+                />
+              ))}
+            </div>
+          </div>
         </div>
 
         <div aria-live="polite" className="sr-only">
           {announcement(qas[qas.length - 1])}
         </div>
 
-        <form onSubmit={submit} className="sticky bottom-0 bg-bg pt-2 pb-4">
-          <div className="rounded-md border border-control bg-surface has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-info">
-            <label htmlFor={inputId} className="sr-only">
-              Question
-            </label>
-            <textarea
-              id={inputId}
-              rows={2}
-              maxLength={MAX_QUESTION_CHARS}
-              value={question}
-              onChange={(e) => setQuestion(e.target.value)}
-              onKeyDown={onKeyDown}
-              disabled={noReadyDocs}
-              placeholder="Ask about your documents"
-              aria-describedby={`${inputId}-hint`}
-              className="block w-full resize-none bg-transparent px-3 py-2 placeholder:text-muted focus-visible:outline-none disabled:cursor-not-allowed"
-            />
-            <div className="flex items-center gap-2 border-t border-divider px-2 py-1.5">
-              {Array.isArray(ready) && ready.length > 0 && (
-                <DocumentFilter
-                  ready={ready}
-                  selected={selected}
-                  onChange={setSelected}
-                  onOpen={() => void listDocuments().then(applyDocuments, () => {})}
-                />
-              )}
-              <span id={`${inputId}-hint`} className="ml-auto text-small text-muted">
-                <span className="sr-only">Enter sends, Shift+Enter adds a line. </span>
-                <span className="data">
-                  {question.length}/{MAX_QUESTION_CHARS}
+        {/* Outside the scroll area, on a solid background: answers never run under it. */}
+        <div className="shrink-0 bg-bg">
+          <form onSubmit={submit} className="mx-auto max-w-[70ch] px-4 pt-2 pb-4 sm:px-8">
+            <div className="rounded-md border border-control bg-surface has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-info">
+              <label htmlFor={inputId} className="sr-only">
+                Question
+              </label>
+              <textarea
+                id={inputId}
+                rows={2}
+                maxLength={MAX_QUESTION_CHARS}
+                value={question}
+                onChange={(e) => setQuestion(e.target.value)}
+                onKeyDown={onKeyDown}
+                disabled={noReadyDocs}
+                placeholder="Ask about your documents"
+                aria-describedby={`${inputId}-hint`}
+                className="block w-full resize-none bg-transparent px-3 py-2 placeholder:text-muted focus-visible:outline-none disabled:cursor-not-allowed"
+              />
+              <div className="flex items-center gap-2 border-t border-divider px-2 py-1.5">
+                {Array.isArray(ready) && ready.length > 0 && (
+                  <DocumentFilter
+                    ready={ready}
+                    selected={selected}
+                    onChange={setSelected}
+                    onOpen={() => void listDocuments().then(applyDocuments, () => {})}
+                  />
+                )}
+                <span id={`${inputId}-hint`} className="ml-auto text-small text-muted">
+                  <span className="sr-only">Enter sends, Shift+Enter adds a line. </span>
+                  <span className="data">
+                    {question.length}/{MAX_QUESTION_CHARS}
+                  </span>
                 </span>
-              </span>
-              {busy ? (
-                <button type="button" className="btn" onClick={stop}>
-                  <Square aria-hidden="true" className="size-3.5" />
-                  Stop
-                </button>
-              ) : (
-                <button type="submit" className="btn btn-primary" disabled={!canAsk}>
-                  Ask
-                </button>
-              )}
+                {busy ? (
+                  <button type="button" className="btn" onClick={stop}>
+                    <Square aria-hidden="true" className="size-3.5" />
+                    Stop
+                  </button>
+                ) : (
+                  <button type="submit" className="btn btn-primary" disabled={!canAsk}>
+                    Ask
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
-        </form>
+          </form>
+        </div>
       </section>
 
       {wide && openCitation && (
-        <aside className="sticky top-8 flex max-h-[calc(100dvh-4rem)] self-start">
-          <SourcePanel citation={openCitation} onClose={() => setOpen(null)} />
+        <aside className="h-full w-[400px] shrink-0 border-l border-divider bg-surface">
+          <SourcePanel citation={openCitation} onClose={closeSource} docked />
         </aside>
       )}
     </div>

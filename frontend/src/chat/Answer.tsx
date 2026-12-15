@@ -1,57 +1,51 @@
-import type { ReactNode } from 'react'
-import { segmentAnswer } from './citations'
+import { FormattedAnswer } from './FormattedAnswer'
 import { PANEL_ID, SourcePanel } from './SourcePanel'
 import { sourceLabel, type Citation, type QA } from './types'
 
+export type ToggleCitation = (n: number, opener: HTMLElement) => void
+
 interface Props {
   qa: QA
+  /** The open citation of this answer; only one is open in the whole conversation. */
   openN: number | null
-  /** Render the open source under this answer (narrow screens). */
+  /** Render the open source under this answer (below 1024px). */
   inlinePanel: boolean
-  onToggle: (n: number) => void
+  onToggle: ToggleCitation
+  onClose: () => void
 }
 
-function CiteButton({
-  citation,
-  open,
-  onToggle,
-  children,
-  className,
-  labelled = false,
-}: {
-  citation: Citation
-  open: boolean
-  onToggle: (n: number) => void
-  children: ReactNode
-  className: string
-  /** Only for the bare number, which needs the source named; list items read as shown. */
-  labelled?: boolean
-}) {
-  return (
-    <button
-      type="button"
-      className={`rounded-sm hover:underline ${className}`}
-      aria-label={labelled ? `Source ${citation.n}: ${sourceLabel(citation)}` : undefined}
-      aria-expanded={open}
-      aria-controls={open ? PANEL_ID : undefined}
-      onClick={() => onToggle(citation.n)}
-    >
-      {children}
-    </button>
-  )
-}
+const marker = (active: boolean) =>
+  `data whitespace-nowrap rounded-sm px-0.5 ${active ? 'bg-evidence text-bg' : 'text-evidence'}`
 
-/** One question and its answer. All text is rendered as React text nodes, never as HTML. */
-export function Answer({ qa, openN, inlinePanel, onToggle }: Props) {
+/** One question and its answer. Only the answer is formatted; nothing is ever HTML. */
+export function Answer({ qa, openN, inlinePanel, onToggle, onClose }: Props) {
   const working = qa.status === 'searching' || qa.status === 'streaming'
   const done = qa.status === 'done'
   const open = qa.citations.find((c) => c.n === openN) ?? null
 
-  return (
-    <article className="border-t border-divider py-5 first:border-t-0 first:pt-2">
-      <p className="font-medium whitespace-pre-wrap">{qa.question}</p>
+  const citeButton = (c: Citation, key: string) => (
+    <button
+      key={key}
+      type="button"
+      className={`${marker(c.n === openN)} hover:underline`}
+      aria-label={`Source ${c.n}: ${sourceLabel(c)}`}
+      aria-expanded={c.n === openN}
+      aria-controls={c.n === openN ? PANEL_ID : undefined}
+      onClick={(e) => onToggle(c.n, e.currentTarget)}
+    >
+      [{c.n}]
+    </button>
+  )
 
-      <div aria-busy={working} className="mt-2">
+  return (
+    <article>
+      <h2 className="sr-only">Question</h2>
+      <p className="ml-auto w-fit max-w-[80%] rounded-md bg-raised px-4 py-2.5 text-base leading-relaxed whitespace-pre-wrap">
+        {qa.question}
+      </p>
+
+      <h2 className="sr-only">Answer</h2>
+      <div aria-busy={working} className="mt-4">
         {qa.status === 'searching' && <p className="text-muted">Searching your documents…</p>}
         {qa.text &&
           (qa.noContext ? (
@@ -59,59 +53,45 @@ export function Answer({ qa, openN, inlinePanel, onToggle }: Props) {
               {qa.text}
             </p>
           ) : (
-            <p className="whitespace-pre-wrap">
-              {done
-                ? segmentAnswer(qa.text, qa.citations).map((seg, i) =>
-                    seg.type === 'text' ? (
-                      seg.text
-                    ) : (
-                      <CiteButton
-                        key={i}
-                        citation={seg.citation}
-                        open={seg.citation.n === openN}
-                        onToggle={onToggle}
-                        className="data px-px text-evidence"
-                        labelled
-                      >
-                        {seg.citation.n}
-                      </CiteButton>
-                    ),
-                  )
-                : qa.text}
-            </p>
+            <FormattedAnswer
+              text={qa.text}
+              citations={done ? qa.citations : null}
+              renderCite={citeButton}
+            />
           ))}
+
+        {qa.truncated && <p className="mt-3 text-small text-muted">Answer cut short.</p>}
+        {qa.status === 'stopped' && <p className="mt-3 text-small text-muted">Stopped.</p>}
+        {qa.status === 'error' && <p className="mt-3 text-danger">{qa.error}</p>}
+
+        {done &&
+          !qa.noContext &&
+          (qa.citations.length > 0 ? (
+            <ul aria-label="Sources" className="mt-4 space-y-1 text-small">
+              {qa.citations.map((c) => (
+                <li key={c.n}>
+                  <button
+                    type="button"
+                    className="text-left text-muted hover:text-text"
+                    aria-expanded={c.n === openN}
+                    aria-controls={c.n === openN ? PANEL_ID : undefined}
+                    onClick={(e) => onToggle(c.n, e.currentTarget)}
+                  >
+                    <span className={marker(c.n === openN)}>[{c.n}]</span> {sourceLabel(c)}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-4 text-small text-muted">No sources cited</p>
+          ))}
+
+        {inlinePanel && open && (
+          <div className="mt-4">
+            <SourcePanel citation={open} onClose={onClose} docked={false} />
+          </div>
+        )}
       </div>
-
-      {qa.truncated && <p className="mt-2 text-small text-muted">Answer cut short.</p>}
-      {qa.status === 'stopped' && <p className="mt-2 text-small text-muted">Stopped.</p>}
-      {qa.status === 'error' && <p className="mt-2 text-danger">{qa.error}</p>}
-
-      {done &&
-        !qa.noContext &&
-        (qa.citations.length > 0 ? (
-          <ul aria-label="Sources" className="mt-3 space-y-0.5 text-small">
-            {qa.citations.map((c) => (
-              <li key={c.n}>
-                <CiteButton
-                  citation={c}
-                  open={c.n === openN}
-                  onToggle={onToggle}
-                  className="text-left text-muted hover:text-text"
-                >
-                  <span className="data text-evidence">[{c.n}]</span> {sourceLabel(c)}
-                </CiteButton>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="mt-3 text-small text-muted">No sources cited</p>
-        ))}
-
-      {inlinePanel && open && (
-        <div className="mt-3">
-          <SourcePanel citation={open} onClose={() => onToggle(open.n)} />
-        </div>
-      )}
     </article>
   )
 }

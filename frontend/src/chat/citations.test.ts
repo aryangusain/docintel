@@ -17,12 +17,12 @@ const shape = (text: string, citations: Citation[]) =>
 
 describe('segmentAnswer', () => {
   it('turns valid numbers into citations', () => {
-    expect(shape('Warranty is 2 years [1].', [cite(1)])).toEqual(['Warranty is 2 years [', 1, '].'])
+    expect(shape('Warranty is 2 years [1].', [cite(1)])).toEqual(['Warranty is 2 years ', 1, '.'])
   })
 
   it('keeps invalid numbers as text, also inside a mixed group', () => {
-    expect(shape('A [1, 9] B [7]', [cite(1)])).toEqual(['A [', 1, ', 9] B [7]'])
-    expect(shape('A [2,1]', [cite(1), cite(2)])).toEqual(['A [', 2, ',', 1, ']'])
+    expect(shape('A [1, 9] B [7]', [cite(1)])).toEqual(['A ', 1, '[9] B [7]'])
+    expect(shape('A [2,1]', [cite(1), cite(2)])).toEqual(['A ', 2, 1])
   })
 
   it('ignores brackets that are not citations', () => {

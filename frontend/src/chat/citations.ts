@@ -7,7 +7,9 @@ const CITATION = /\[(\d{1,4}(?:\s*,\s*\d{1,4})*)\]/g
 
 /**
  * Splits a finished answer into text and citation segments. Only numbers the server returned
- * as citations become cite segments: in "[1, 9]" with only 1 valid, "9" stays text.
+ * as citations become cite segments, each shown as its own [n]: "[1, 2]" becomes [1][2]. In a
+ * mixed group the invalid numbers stay visible as text ("[1, 9]" gives [1] and "[9]"); a group
+ * with no valid number is left exactly as written.
  */
 export function segmentAnswer(text: string, citations: Citation[]): Segment[] {
   const byNumber = new Map(citations.map((c) => [c.n, c]))
@@ -21,17 +23,17 @@ export function segmentAnswer(text: string, citations: Citation[]): Segment[] {
   let pos = 0
   for (const match of text.matchAll(CITATION)) {
     pushText(text.slice(pos, match.index))
-    const group = match[0]
-    let inner = 0
-    for (const num of group.matchAll(/\d+/g)) {
-      const citation = byNumber.get(Number(num[0]))
-      if (!citation) continue
-      pushText(group.slice(inner, num.index))
-      out.push({ type: 'cite', citation })
-      inner = num.index + num[0].length
+    pos = match.index + match[0].length
+    const numbers = match[1].split(',').map((n) => Number(n.trim()))
+    if (!numbers.some((n) => byNumber.has(n))) {
+      pushText(match[0])
+      continue
     }
-    pushText(group.slice(inner))
-    pos = match.index + group.length
+    for (const n of numbers) {
+      const citation = byNumber.get(n)
+      if (citation) out.push({ type: 'cite', citation })
+      else pushText(`[${n}]`)
+    }
   }
   pushText(text.slice(pos))
   return out

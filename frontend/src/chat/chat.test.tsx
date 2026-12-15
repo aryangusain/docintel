@@ -147,8 +147,8 @@ describe('chat', () => {
 
     await send('done', { citations: [c1], no_context: false, truncated: false })
     const cite = await screen.findByRole('button', { name: 'Source 1: manual.pdf, page 4' })
-    expect(cite).toHaveTextContent('1')
-    expect(screen.getByText(/, 9\]\./)).toBeInTheDocument() // invalid number stays text
+    expect(cite).toHaveTextContent('[1]') // the brackets are part of the button
+    expect(screen.getByText(/\[9\]\./)).toBeInTheDocument() // the invalid number stays text
     const sources = screen.getByRole('list', { name: 'Sources' })
     expect(sources).toHaveTextContent('[1] manual.pdf, page 4')
     expect(screen.getByRole('button', { name: 'Ask' })).toBeInTheDocument()
@@ -277,23 +277,106 @@ describe('chat', () => {
     expect(box).toHaveValue('')
   })
 
-  it('follows the answer only when the user is at the bottom', async () => {
-    const scrollTo = vi.spyOn(window, 'scrollTo')
+  it('scrolls only the conversation, and follows only when at the bottom', async () => {
     renderChat()
     await ask()
-    await send('token', { text: 'One' })
-    expect(scrollTo).toHaveBeenCalled()
+    const log = document.querySelector<HTMLElement>('[data-conversation]')!
+    let height = 1000
+    Object.defineProperty(log, 'scrollHeight', { get: () => height, configurable: true })
+    Object.defineProperty(log, 'clientHeight', { value: 400, configurable: true })
 
-    Object.defineProperty(document.documentElement, 'scrollHeight', {
-      value: 5000,
-      configurable: true,
-    })
-    fireEvent.scroll(window)
-    scrollTo.mockClear()
+    await send('token', { text: 'One' })
+    expect(log.scrollTop).toBe(1000) // followed: the user was at the bottom
+
+    log.scrollTop = 100 // the user scrolls up to read
+    fireEvent.scroll(log)
+    height = 1400
     await send('token', { text: ' two' })
     expect(await screen.findByText('One two')).toBeInTheDocument()
-    expect(scrollTo).not.toHaveBeenCalled()
-    Reflect.deleteProperty(document.documentElement, 'scrollHeight')
+    expect(log.scrollTop).toBe(100)
+  })
+
+  it('marks only one open citation in the conversation, and Escape closes it', async () => {
+    stubWide(true)
+    renderChat()
+    await ask()
+    await send('token', { text: 'First [1].' })
+    await send('done', { citations: [c1], no_context: false, truncated: false })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Ask' })).toBeInTheDocument())
+    queryBodies = []
+    stream = null
+    await ask('Second question?')
+    await send('token', { text: 'Second [1].' })
+    await send('done', { citations: [c1], no_context: false, truncated: false })
+
+    const [first, second] = await screen.findAllByRole('button', {
+      name: 'Source 1: manual.pdf, page 4',
+    })
+    fireEvent.click(first)
+    expect(first).toHaveAttribute('aria-expanded', 'true')
+    expect(first).toHaveClass('bg-evidence')
+    const [firstListItem] = screen.getAllByRole('button', { name: '[1] manual.pdf, page 4' })
+    expect(firstListItem).toHaveAttribute('aria-expanded', 'true')
+
+    fireEvent.click(second)
+    expect(first).toHaveAttribute('aria-expanded', 'false')
+    expect(first).not.toHaveClass('bg-evidence')
+    expect(second).toHaveAttribute('aria-expanded', 'true')
+
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(screen.queryByRole('region', { name: 'Text of source 1' })).not.toBeInTheDocument()
+    expect(second).toHaveFocus()
+  })
+
+  it('returns focus to the opening citation when the panel is closed', async () => {
+    stubWide(true)
+    renderChat()
+    await ask()
+    await send('token', { text: 'Covered [1].' })
+    await send('done', { citations: [c1], no_context: false, truncated: false })
+    const cite = await screen.findByRole('button', { name: 'Source 1: manual.pdf, page 4' })
+    fireEvent.click(cite)
+    screen.getByRole('button', { name: 'Close source' }).focus()
+    fireEvent.click(screen.getByRole('button', { name: 'Close source' }))
+    expect(cite).toHaveFocus()
+    expect(cite).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('does not repeat a section heading that opens the passage', async () => {
+    renderChat()
+    await ask()
+    await send('token', { text: 'See [1].' })
+    const docx: Citation = {
+      ...c1,
+      page_number: null,
+      section: 'Warranty',
+      snippet: 'Warranty\nThe pump is covered for 24 months.\nReturns need a receipt.',
+    }
+    await send('done', { citations: [docx], no_context: false, truncated: false })
+    fireEvent.click(await screen.findByRole('button', { name: 'Source 1: manual.pdf, Warranty' }))
+    const panel = screen.getByRole('region', { name: 'Text of source 1' })
+    expect(
+      within(panel)
+        .getAllByText(/./, { selector: 'p' })
+        .map((p) => p.textContent),
+    ).toEqual(['The pump is covered for 24 months.', 'Returns need a receipt.'])
+    expect(screen.getByRole('heading', { name: 'Source 1' }).parentElement).toHaveTextContent(
+      'Warranty',
+    )
+  })
+
+  it('formats the answer: bold, lists and citations inside them', async () => {
+    renderChat()
+    await ask()
+    await send('token', { text: 'The **pump [1]** is covered.\n\n- Parts [1]\n- Labour' })
+    await send('done', { citations: [c1], no_context: false, truncated: false })
+    const bold = await screen.findByText(/pump/, { selector: 'strong' })
+    expect(within(bold).getByRole('button', { name: /^Source 1/ })).toBeInTheDocument()
+    const items = screen
+      .getAllByRole('listitem')
+      .filter((li) => li.closest('ul[aria-label]') === null)
+    expect(items.map((li) => li.textContent)).toEqual(['Parts [1]', 'Labour'])
+    expect(within(items[0]).getByRole('button', { name: /^Source 1/ })).toBeInTheDocument()
   })
 
   it('filters by chosen documents and drops ones no longer ready', async () => {
