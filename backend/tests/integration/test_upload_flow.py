@@ -5,62 +5,18 @@ INTEGRATION_TEST_USER_ID (an existing auth.users id with fewer than 10 documents
 Removes every row and object it creates.
 """
 
-import os
-from collections.abc import Iterator
 from uuid import UUID, uuid4
 
 import pytest
 
 from app.core.config import Settings
 from app.core.errors import DuplicateDocumentError
-from app.db.documents import PostgresDocumentRepository, create_pool
+from app.db.documents import PostgresDocumentRepository
 from app.ingestion.delete import delete_document
 from app.ingestion.upload import register_upload
-from app.storage.supabase import SupabaseStorage, create_storage, effective_status
+from app.storage.supabase import SupabaseStorage, effective_status
 
 pytestmark = pytest.mark.integration
-
-
-@pytest.fixture
-def settings() -> Settings:
-    s = Settings()  # type: ignore[call-arg]
-    required = {
-        "DATABASE_URL": s.database_url.get_secret_value(),
-        "SUPABASE_URL": s.supabase_url,
-        "SUPABASE_SECRET_KEY": s.supabase_secret_key.get_secret_value(),
-        # Settings reads .env without exporting it, so this one must be a shell variable.
-        "INTEGRATION_TEST_USER_ID (shell env, not .env)": os.environ.get(
-            "INTEGRATION_TEST_USER_ID", ""
-        ),
-    }
-    missing = [name for name, value in required.items() if not value.strip()]
-    if missing:
-        pytest.skip(f"integration settings missing: {', '.join(missing)}")
-    return s
-
-
-@pytest.fixture
-def user_id() -> UUID:
-    return UUID(os.environ["INTEGRATION_TEST_USER_ID"])
-
-
-@pytest.fixture
-def repo(settings: Settings) -> Iterator[PostgresDocumentRepository]:
-    pool = create_pool(settings)
-    pool.wait(timeout=settings.db_timeout_seconds * 2)
-    try:
-        yield PostgresDocumentRepository(pool, settings)
-    finally:
-        pool.close()
-
-
-@pytest.fixture
-def storage(settings: Settings) -> Iterator[SupabaseStorage]:
-    s = create_storage(settings)
-    try:
-        yield s
-    finally:
-        s.close()
 
 
 def test_statement_timeout_is_set_per_transaction(

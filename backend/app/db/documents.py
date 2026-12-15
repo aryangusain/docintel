@@ -22,6 +22,7 @@ from app.core.errors import (
     DuplicateDocumentError,
     RepositoryUnavailableError,
 )
+from app.core.retrieval import RetrievedChunk
 from app.core.retry import call_with_retries
 
 # OperationalError covers connection loss, QueryCanceled (statement_timeout) and
@@ -61,6 +62,24 @@ insert into public.chunks
   (document_id, user_id, chunk_index, page_number, section, char_start, char_end, text,
    token_count, embedding)
 values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::extensions.vector)
+"""
+
+# Iterative scan: with the user/status filter applied after the HNSW scan, a plain scan can
+# return fewer than ``limit`` rows. strict_order keeps the results sorted by distance.
+ITERATIVE_SCAN = "select set_config('hnsw.iterative_scan', 'strict_order', true)"
+
+# Operator and cast are schema-qualified: extensions may not be on the pooler's search_path.
+DENSE_SEARCH = """
+select c.id as chunk_id, c.document_id, d.filename, c.page_number, c.section,
+       c.char_start, c.char_end, c.text,
+       c.embedding operator(extensions.<=>) %(embedding)s::extensions.vector as distance
+from public.chunks c
+join public.documents d on d.id = c.document_id and d.user_id = c.user_id
+where c.user_id = %(user_id)s
+  and d.status = 'ready'
+  and (%(document_ids)s::uuid[] is null or c.document_id = any(%(document_ids)s::uuid[]))
+order by distance
+limit %(limit)s
 """
 
 _GET = """
@@ -236,7 +255,7 @@ class PostgresDocumentRepository:
                                 c.char_end,
                                 c.text,
                                 c.token_count,
-                                _vector_literal(c.embedding),
+                                vector_literal(c.embedding),
                             )
                             for c in chunks
                         ],
@@ -274,6 +293,28 @@ class PostgresDocumentRepository:
 
         return self._with_retries(run)
 
+    def dense_search(
+        self,
+        user_id: UUID,
+        embedding: list[float],
+        limit: int,
+        document_ids: list[UUID] | None,
+    ) -> list[RetrievedChunk]:
+        params = {
+            "embedding": vector_literal(embedding),
+            "user_id": user_id,  # always the token's user (rule 2)
+            "document_ids": document_ids,
+            "limit": limit,
+        }
+
+        def run() -> list[RetrievedChunk]:
+            with self._transaction() as conn:  # sets statement_timeout
+                conn.execute(ITERATIVE_SCAN)
+                cur = conn.cursor(row_factory=class_row(RetrievedChunk))
+                return cur.execute(DENSE_SEARCH, params).fetchall()
+
+        return self._with_retries(run)
+
     def _with_retries[T](self, fn: Callable[[], T]) -> T:
         try:
             return call_with_retries(fn, retries=self._retries, retry_on=_UNAVAILABLE)
@@ -281,6 +322,6 @@ class PostgresDocumentRepository:
             raise RepositoryUnavailableError(f"query failed: {type(exc).__name__}") from exc
 
 
-def _vector_literal(values: Sequence[float]) -> str:
+def vector_literal(values: Sequence[float]) -> str:
     """pgvector text input, e.g. ``[0.1,-0.2]``."""
     return "[" + ",".join(repr(float(v)) for v in values) + "]"

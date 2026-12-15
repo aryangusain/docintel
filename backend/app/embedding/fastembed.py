@@ -2,6 +2,9 @@
 
 The model loads lazily, once, on first use: startup and unit tests never download it. A
 failed load raises to the caller (that document fails) and is retried on the next call.
+
+The lock guards only the load. Embedding runs outside it (the HF tokenizer's encode and the
+onnxruntime session are thread-safe), so a query never waits for a document's embedding.
 """
 
 import threading
@@ -19,6 +22,9 @@ class _TextModel(Protocol):
 
 
 Loader = Callable[[str], tuple[_TextModel, HFTokenizer]]
+
+# bge v1.5 instruction for short-query -> passage retrieval; passages are embedded without it.
+QUERY_INSTRUCTION = "Represent this sentence for searching relevant passages: "
 
 
 class ModelTokenizer:
@@ -79,3 +85,7 @@ class FastEmbedEmbedder:
         if vectors.shape != (len(texts), EMBEDDING_DIM) or not np.isfinite(vectors).all():
             raise RuntimeError(f"unexpected embedding output of shape {vectors.shape}")
         return vectors.tolist()
+
+    def embed_query(self, text: str) -> list[float]:
+        # FastEmbed's query_embed adds no instruction for bge, so it is added here.
+        return self.embed([QUERY_INSTRUCTION + text])[0]

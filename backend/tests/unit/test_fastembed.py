@@ -1,3 +1,5 @@
+import threading
+import time
 from collections.abc import Iterable, Sequence
 
 import numpy as np
@@ -5,7 +7,7 @@ import pytest
 from tokenizers import Tokenizer, models, normalizers, pre_tokenizers, processors
 
 from app.core.embedding import EMBEDDING_DIM
-from app.embedding.fastembed import FastEmbedEmbedder, ModelTokenizer
+from app.embedding.fastembed import QUERY_INSTRUCTION, FastEmbedEmbedder, ModelTokenizer
 
 
 def bert_like_tokenizer(max_length: int = 8, truncate: bool = True) -> Tokenizer:
@@ -101,3 +103,76 @@ def test_failed_load_is_retried_on_next_use() -> None:
 def test_wrong_dimension_or_non_finite_output_is_rejected(model: FakeModel) -> None:
     with pytest.raises(RuntimeError):
         FastEmbedEmbedder("bge", 16, load=Loader(model)).embed(["a"])
+
+
+class RecordingModel(FakeModel):
+    def __init__(self) -> None:
+        super().__init__()
+        self.inputs: list[list[str]] = []
+
+    def embed(self, documents: list[str], batch_size: int) -> Iterable[Sequence[float]]:
+        self.inputs.append(list(documents))
+        return super().embed(documents, batch_size)
+
+
+def test_query_gets_the_bge_instruction_and_passages_do_not() -> None:
+    model = RecordingModel()
+    embedder = FastEmbedEmbedder("bge", 16, load=Loader(model))
+    vector = embedder.embed_query("what is x?")
+    embedder.embed(["a passage"])
+    assert len(vector) == EMBEDDING_DIM
+    assert model.inputs == [[QUERY_INSTRUCTION + "what is x?"], ["a passage"]]
+
+
+class BlockingModel(FakeModel):
+    """Document embedding blocks until released; queries go straight through."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.document_started = threading.Event()
+        self.release = threading.Event()
+
+    def embed(self, documents: list[str], batch_size: int) -> Iterable[Sequence[float]]:
+        if not documents[0].startswith(QUERY_INSTRUCTION):
+            self.document_started.set()
+            assert self.release.wait(5)
+        return super().embed(documents, batch_size)
+
+
+def test_query_does_not_wait_for_a_document_being_embedded() -> None:
+    model = BlockingModel()
+    embedder = FastEmbedEmbedder("bge", 16, load=Loader(model))
+    document = threading.Thread(target=embedder.embed, args=(["a long document"],))
+    document.start()
+    try:
+        assert model.document_started.wait(5)
+        start = time.monotonic()
+        assert len(embedder.embed_query("q")) == EMBEDDING_DIM  # while the document is blocked
+        assert time.monotonic() - start < 1
+        assert document.is_alive()
+    finally:
+        model.release.set()
+        document.join(5)
+    assert not document.is_alive()
+
+
+def test_concurrent_first_calls_load_the_model_once() -> None:
+    model = FakeModel()
+
+    def slow_load(name: str) -> tuple[FakeModel, Tokenizer]:
+        loader.calls += 1
+        time.sleep(0.2)
+        return model, bert_like_tokenizer()
+
+    loader = Loader(model)
+    embedder = FastEmbedEmbedder("bge", 16, load=slow_load)
+    threads = [
+        threading.Thread(target=embedder.embed, args=(["doc"],)),
+        threading.Thread(target=embedder.embed_query, args=("q",)),
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(5)
+    assert loader.calls == 1
+    assert len(model.batch_sizes) == 2

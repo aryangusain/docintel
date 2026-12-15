@@ -1,4 +1,4 @@
-"""Embedding-model interfaces shared by ingestion/ and (later) retrieval/.
+"""Embedding-model interfaces shared by ingestion/ and retrieval/.
 
 The implementation lives in ``app.embedding``; only ``app.main`` wires it in.
 """
@@ -30,4 +30,8 @@ class Embedder(Protocol):
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         """One EMBEDDING_DIM vector per text, in order (loads the model on first use)."""
+        ...
+
+    def embed_query(self, text: str) -> list[float]:
+        """One EMBEDDING_DIM vector for a search query, with the model's query instruction."""
         ...
