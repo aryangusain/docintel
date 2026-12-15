@@ -31,7 +31,7 @@ const NAV = [
 function ProtectedLayout({ user }: { user: AuthUser }) {
   const chat = useMatch('/chat') !== null
   return (
-    <div className="flex h-dvh flex-col md:flex-row">
+    <div className="relative flex h-dvh flex-col md:flex-row">
       <header
         className={`flex items-center gap-3 border-b border-divider bg-surface ${SHELL_INSET} md:h-full md:w-56 md:shrink-0 md:flex-col md:items-stretch md:gap-6 md:border-r md:border-b-0`}
       >
@@ -61,12 +61,14 @@ function ProtectedLayout({ user }: { user: AuthUser }) {
           </button>
         </div>
       </header>
-      {/* The page area scrolls, not the window; the chat page manages its own scrolling. */}
+      {/* Exactly 100dvh: the page area scrolls, never the document. Every scroll container is
+          position: relative, so visually hidden (absolute) children stay inside it instead of
+          extending the document. The chat page scrolls its own conversation. */}
       <main
         className={
           chat
-            ? 'min-h-0 min-w-0 flex-1 overflow-hidden'
-            : 'min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-6 sm:px-8 md:py-8'
+            ? 'relative min-h-0 min-w-0 flex-1 overflow-hidden'
+            : 'relative min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-6 sm:px-8 md:py-8'
         }
       >
         <div className={chat ? 'h-full' : 'mx-auto max-w-5xl'}>

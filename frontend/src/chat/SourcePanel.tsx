@@ -49,7 +49,7 @@ export function SourcePanel({ citation, onClose, docked }: Props) {
         tabIndex={0}
         role="region"
         aria-label={`Text of source ${citation.n}`}
-        className={`min-h-0 overflow-y-auto p-6 ${docked ? 'flex-1' : 'max-h-[60vh]'}`}
+        className={`relative min-h-0 overflow-y-auto p-6 ${docked ? 'flex-1' : 'max-h-[60vh]'}`}
       >
         <div className="space-y-2.5 border-l-2 border-evidence pl-4 text-[0.9375rem] leading-[1.7]">
           {passageLines(citation).map((line, i) => (

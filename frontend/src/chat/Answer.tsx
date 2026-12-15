@@ -45,7 +45,8 @@ export function Answer({ qa, openN, inlinePanel, onToggle, onClose }: Props) {
       </p>
 
       <h2 className="sr-only">Answer</h2>
-      <div aria-busy={working} className="mt-4">
+      {/* One spacing rule for whatever is present, so "Stopped." alone sits where text would. */}
+      <div aria-busy={working} className="mt-4 space-y-4">
         {qa.status === 'searching' && <p className="text-muted">Searching your documents…</p>}
         {qa.text &&
           (qa.noContext ? (
@@ -60,14 +61,14 @@ export function Answer({ qa, openN, inlinePanel, onToggle, onClose }: Props) {
             />
           ))}
 
-        {qa.truncated && <p className="mt-3 text-small text-muted">Answer cut short.</p>}
-        {qa.status === 'stopped' && <p className="mt-3 text-small text-muted">Stopped.</p>}
-        {qa.status === 'error' && <p className="mt-3 text-danger">{qa.error}</p>}
+        {qa.truncated && <p className="text-small text-muted">Answer cut short.</p>}
+        {qa.status === 'stopped' && <p className="text-small text-muted">Stopped.</p>}
+        {qa.status === 'error' && <p className="text-danger">{qa.error}</p>}
 
         {done &&
           !qa.noContext &&
           (qa.citations.length > 0 ? (
-            <ul aria-label="Sources" className="mt-4 space-y-1 text-small">
+            <ul aria-label="Sources" className="space-y-1 text-small">
               {qa.citations.map((c) => (
                 <li key={c.n}>
                   <button
@@ -83,11 +84,11 @@ export function Answer({ qa, openN, inlinePanel, onToggle, onClose }: Props) {
               ))}
             </ul>
           ) : (
-            <p className="mt-4 text-small text-muted">No sources cited</p>
+            <p className="text-small text-muted">No sources cited</p>
           ))}
 
         {inlinePanel && open && (
-          <div className="mt-4">
+          <div>
             <SourcePanel citation={open} onClose={onClose} docked={false} />
           </div>
         )}

@@ -218,6 +218,20 @@ describe('chat', () => {
     expect(screen.getByText('So far')).toBeInTheDocument()
   })
 
+  it('shows only "Stopped." when stopped before any text, with no placeholder left', async () => {
+    renderChat()
+    await ask()
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop' }))
+    const stopped = await shown('Stopped.')
+    // Structure only (jsdom has no layout): it is the answer's sole content, in the slot
+    // where answer text would start, and the searching placeholder is gone.
+    const answer = stopped.parentElement!
+    expect(answer).toHaveAttribute('aria-busy', 'false')
+    expect(answer.children).toHaveLength(1)
+    expect(stopped.className).not.toMatch(/\bm[ty]?-/)
+    expect(screen.queryByText('Searching your documents…', { selector: 'p' })).toBeNull()
+  })
+
   it('opens the full source text inline on narrow screens and toggles it closed', async () => {
     stubWide(false)
     renderChat()

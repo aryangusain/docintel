@@ -252,7 +252,7 @@ export function DocumentsPage() {
       )}
 
       {docs !== null && docs.length > 0 && (
-        <div className="mt-6 overflow-x-auto rounded-md border border-divider">
+        <div className="relative mt-6 overflow-x-auto rounded-md border border-divider">
           <table className="w-full min-w-[40rem] table-fixed text-left">
             <caption className="sr-only">Your documents</caption>
             <colgroup>

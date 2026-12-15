@@ -20,6 +20,12 @@ import type { QA } from './types'
 
 export const MAX_QUESTION_CHARS = 1000 // mirrors the backend limit
 
+// The conversation and the question box share one column so their edges always line up:
+// the same width at the same font size (ch depends on it), and the same reserved scrollbar
+// gutter, which the box also reserves although it never scrolls.
+const COLUMN = 'mx-auto w-full max-w-[70ch] px-4 text-base sm:px-8'
+const GUTTER = '[scrollbar-gutter:stable]'
+
 /** What the polite live region announces: one line per state change, not every token. */
 function announcement(qa: QA | undefined): string {
   switch (qa?.status) {
@@ -124,15 +130,18 @@ export function ChatPage() {
     open && qas.find((qa) => qa.id === open.qaId)?.citations.find((c) => c.n === open.n)
 
   return (
-    <div className="flex h-full min-h-0">
-      <section aria-labelledby="chat-heading" className="flex min-w-0 flex-1 flex-col">
+    <div className="relative flex h-full min-h-0">
+      <section
+        aria-labelledby="chat-heading"
+        className="relative flex min-h-0 min-w-0 flex-1 flex-col"
+      >
         <div
           ref={scrollRef}
           onScroll={onScroll}
           data-conversation=""
-          className="min-h-0 flex-1 overflow-y-auto"
+          className={`relative min-h-0 flex-1 overflow-y-auto ${GUTTER}`}
         >
-          <div className="mx-auto max-w-[70ch] px-4 pt-6 pb-10 text-base sm:px-8 md:pt-8">
+          <div className={`${COLUMN} pt-6 pb-10 md:pt-8`}>
             <h1 id="chat-heading" className="text-title font-semibold">
               Chat
             </h1>
@@ -173,8 +182,8 @@ export function ChatPage() {
         </div>
 
         {/* Outside the scroll area, on a solid background: answers never run under it. */}
-        <div className="shrink-0 bg-bg">
-          <form onSubmit={submit} className="mx-auto max-w-[70ch] px-4 pt-2 pb-4 sm:px-8">
+        <div className={`shrink-0 overflow-hidden bg-bg ${GUTTER}`}>
+          <form onSubmit={submit} className={`${COLUMN} pt-2 pb-4`}>
             <div className="rounded-md border border-control bg-surface has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-info">
               <label htmlFor={inputId} className="sr-only">
                 Question
