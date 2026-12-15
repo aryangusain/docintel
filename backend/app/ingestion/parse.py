@@ -119,12 +119,14 @@ def _parse_docx(data: bytes) -> ParsedDocument:
     with DOCX_LOCK:
         document = docx.Document(io.BytesIO(data))
         title = document.core_properties.title
+        # paragraph.style costs ~0.3 ms per call: resolve style ids to names once per document.
+        style_names = {style.style_id: style.name for style in document.styles}
         for item in document.iter_inner_content():
             if isinstance(item, Paragraph):
                 text = budget.take(item.text)
                 if not text.strip():
                     continue
-                if _is_heading(item):
+                if _is_heading(style_names.get(item._p.style)):  # pStyle id; None = default
                     last = sections[-1] if sections else None
                     if last is not None and last.heading is not None and not last.has_body:
                         # Heading right after a heading: fold into one section, not a lone chunk.
@@ -147,9 +149,8 @@ def _parse_docx(data: bytes) -> ParsedDocument:
     return _assemble(blocks, title=title, page_count=None)
 
 
-def _is_heading(paragraph: Paragraph) -> bool:
-    name = paragraph.style.name if paragraph.style is not None else ""
-    return bool(name) and (name.startswith("Heading") or name == "Title")
+def _is_heading(style_name: str | None) -> bool:
+    return bool(style_name) and (style_name.startswith("Heading") or style_name == "Title")
 
 
 def _table_text(table: Table, budget: _CharBudget) -> str:

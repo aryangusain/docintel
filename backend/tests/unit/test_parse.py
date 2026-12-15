@@ -5,6 +5,7 @@ import pymupdf
 import pytest
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
+from docx.text.paragraph import Paragraph
 
 import app.ingestion.parse as parse_module
 from app.core.errors import InvalidDocumentError
@@ -182,3 +183,23 @@ def test_section_offsets_index_the_cleaned_text() -> None:
     parsed = parse_document(docx_bytes(document), DOCX)
     assert section_texts(parsed) == ["Alpha\n\nbeta", "Next\nGamma"]
     assert parsed.text[parsed.sections[1].start - 2 : parsed.sections[1].start] == "\n\n"
+
+
+def test_docx_headings_resolved_without_per_paragraph_style_lookup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    document = docx.Document()
+    document.add_paragraph("Before.")
+    document.add_heading("Title Page", level=0)  # style "Title"
+    document.add_paragraph("Under title.")
+    document.add_heading("Section A", level=2)
+    document.add_paragraph("Body A.", style="List Bullet")  # a non-default, non-heading style
+    data = docx_bytes(document)
+
+    def forbidden(self: Paragraph) -> None:
+        raise AssertionError("paragraph.style must not be used per paragraph")
+
+    monkeypatch.setattr(Paragraph, "style", property(forbidden))
+    parsed = parse_document(data, DOCX)
+    assert [s.heading for s in parsed.sections] == [None, "Title Page", "Section A"]
+    assert section_texts(parsed)[2] == "Section A\nBody A."

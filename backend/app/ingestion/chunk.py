@@ -4,10 +4,12 @@ Every chunk satisfies ``parsed.text[char_start:char_end] == text`` and, once the
 its special tokens, fits the embedding model's limit, so nothing is silently truncated.
 """
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 from app.core.embedding import Tokenizer
-from app.ingestion.parse import ParsedDocument
+from app.core.errors import InvalidDocumentError
+from app.ingestion.parse import TOO_LONG, ParsedDocument
 
 # WordPiece maps any word over 100 chars to ONE [UNK] token, so a token count alone does not
 # bound a chunk's size: chunks are also capped at this many characters per configured token.
@@ -29,8 +31,14 @@ class ChunkDraft:
 
 
 def chunk_document(
-    parsed: ParsedDocument, tokenizer: Tokenizer, *, chunk_size: int, overlap: int
+    parsed: ParsedDocument,
+    tokenizer: Tokenizer,
+    *,
+    chunk_size: int,
+    overlap: int,
+    max_chunks: int,
 ) -> list[ChunkDraft]:
+    """Raises InvalidDocumentError(TOO_LONG) as soon as more than ``max_chunks`` are produced."""
     limit = min(chunk_size, tokenizer.max_length)
     specials = tokenizer.count("")
     budget = limit - specials
@@ -60,6 +68,8 @@ def chunk_document(
                     token_count=tokens,
                 )
             )
+            if len(drafts) > max_chunks:
+                raise InvalidDocumentError(TOO_LONG)  # stop now, not after the whole file
     return drafts
 
 
@@ -73,9 +83,8 @@ def _section_chunks(
     budget: int,
     overlap: int,
     max_chars: int,
-) -> list[tuple[int, int, int]]:
+) -> Iterator[tuple[int, int, int]]:
     """``(char_start, char_end, token_count)`` of each chunk within ``text[start:end]``."""
-    chunks: list[tuple[int, int, int]] = []
     specials = tokenizer.count("")
     pos = start
     while pos < end:
@@ -112,11 +121,10 @@ def _section_chunks(
             tokens = tokenizer.count(window[:cut])
 
         if tokens > specials:
-            chunks.append((pos, pos + cut, tokens - specials))
+            yield pos, pos + cut, tokens - specials
         if last_in_section and cut >= spans[-1][1]:
             break
         pos += max(1, _next_start(spans, cut, overlap))
-    return chunks
 
 
 def _soft_break(window: str, cut: int) -> int:
@@ -131,12 +139,16 @@ def _soft_break(window: str, cut: int) -> int:
 
 
 def _next_start(spans: list[tuple[int, int]], cut: int, overlap: int) -> int:
-    """Window offset where the next chunk starts: ``overlap`` tokens back, at a word start."""
+    """Window offset where the next chunk starts: ``overlap`` tokens back, at a word start.
+
+    Never before the middle of this chunk (in characters): in sparse text the character cap
+    leaves few tokens per chunk, and a full overlap would then advance only a token or two.
+    """
     inside = sum(1 for _, e in spans if e <= cut)  # whole tokens in this chunk
     index = inside - overlap
     if index < 1:
-        return cut
-    # Snap forward to a word start so the overlap never begins mid-word.
-    while index < inside and spans[index][0] == spans[index - 1][1]:
+        index = 1
+    # Move forward past the midpoint and to a word start (the overlap never begins mid-word).
+    while index < inside and (spans[index][0] < cut / 2 or spans[index][0] == spans[index - 1][1]):
         index += 1
     return spans[index][0] if index < inside else cut

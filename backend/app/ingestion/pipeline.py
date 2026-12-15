@@ -24,7 +24,7 @@ from app.core.documents import (
 from app.core.embedding import Embedder
 from app.core.errors import InvalidDocumentError
 from app.ingestion.chunk import chunk_document
-from app.ingestion.parse import NO_TEXT, TOO_LONG, parse_document
+from app.ingestion.parse import NO_TEXT, parse_document
 from app.ingestion.validate import MIB
 
 logger = logging.getLogger(__name__)
@@ -82,11 +82,10 @@ def _index(
         embedder.tokenizer(),
         chunk_size=settings.chunk_size_tokens,
         overlap=settings.chunk_overlap_tokens,
+        max_chunks=settings.max_chunks_per_document,  # raises TOO_LONG early
     )
     if not drafts:  # e.g. only zero-width characters: never 'ready' with no chunks
         raise InvalidDocumentError(NO_TEXT)
-    if len(drafts) > settings.max_chunks_per_document:
-        raise InvalidDocumentError(TOO_LONG)
 
     vectors = embedder.embed([d.text for d in drafts])
     if len(vectors) != len(drafts):
