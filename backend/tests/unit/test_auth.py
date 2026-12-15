@@ -235,6 +235,9 @@ def test_lifespan_runs_startup_validation(monkeypatch: pytest.MonkeyPatch) -> No
         database_url = SecretStr("")
         supabase_url = ""
         supabase_secret_key = SecretStr("")
+        gemini_api_key = SecretStr("")  # no LLM client either
+        embedding_model = "bge"  # loaded lazily: never here
+        embedding_batch_size = 1
 
         def validate_for_startup(self) -> None:
             calls.append("validated")

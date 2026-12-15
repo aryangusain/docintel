@@ -1,3 +1,4 @@
+import json
 from collections.abc import Iterator
 from typing import Any
 
@@ -6,7 +7,7 @@ from fastapi.testclient import TestClient
 from starlette.types import Message, Receive, Scope, Send
 
 import app.main as main_module
-from app.api.limits import MULTIPART_OVERHEAD_BYTES, UploadSizeLimitMiddleware
+from app.api.limits import MULTIPART_OVERHEAD_BYTES, BodyLimit, BodySizeLimitMiddleware
 from app.core.config import Settings, get_settings
 from app.ingestion.validate import MIB
 
@@ -45,8 +46,8 @@ def scope(method: str = "POST", path: str = "/api/documents", **headers: str) ->
 
 async def run(s: Scope) -> Recorder:
     recorder = Recorder()
-    middleware = UploadSizeLimitMiddleware(
-        recorder.inner, path="/api/documents", max_body_bytes=lambda: LIMIT
+    middleware = BodySizeLimitMiddleware(
+        recorder.inner, limits={"/api/documents": BodyLimit(lambda: LIMIT, "Too big.")}
     )
     await middleware(s, recorder.receive, recorder.send)
     return recorder
@@ -131,3 +132,49 @@ def test_chunked_upload_without_length_gets_411(client: TestClient) -> None:
 def test_small_upload_without_token_reaches_auth(client: TestClient) -> None:
     files: Any = {"file": ("a.txt", b"hello", "text/plain")}
     assert client.post("/api/documents", files=files).status_code == 401
+
+
+# --- per-route limits ----------------------------------------------------------------------
+
+
+async def test_each_route_has_its_own_limit_and_message() -> None:
+    limits = {
+        "/api/documents": BodyLimit(lambda: 10_000, "The file exceeds the maximum upload size."),
+        "/api/query": BodyLimit(lambda: 100, "Request body is too large."),
+    }
+    for path, length, inner, status, detail in [
+        ("/api/query", "101", False, 413, "Request body is too large."),
+        ("/api/query", "100", True, None, None),
+        ("/api/documents", "101", True, None, None),
+        ("/api/documents", "10001", False, 413, "The file exceeds the maximum upload size."),
+    ]:
+        recorder = Recorder()
+        middleware = BodySizeLimitMiddleware(recorder.inner, limits=limits)
+        await middleware(scope(path=path, content_length=length), recorder.receive, recorder.send)
+        assert recorder.inner_called is inner, path
+        assert not recorder.receive_called  # the body is never read by the guard
+        if status is not None:
+            assert recorder.status == status
+            assert json.loads(recorder.sent[1]["body"]) == {"detail": detail}
+
+
+def test_oversized_query_without_token_gets_413_not_401(client: TestClient) -> None:
+    resp = client.post(
+        "/api/query",
+        content=b'{"question": "' + b"x" * (32 * 1024) + b'"}',
+        headers={"Content-Type": "application/json"},
+    )
+    assert resp.status_code == 413
+    assert resp.json() == {"detail": "Request body is too large."}
+
+
+def test_chunked_query_without_length_gets_411(client: TestClient) -> None:
+    def chunks() -> Iterator[bytes]:
+        yield b'{"question": "hi"}'
+
+    resp = client.post("/api/query", content=chunks(), headers={"Content-Type": "application/json"})
+    assert resp.status_code == 411
+
+
+def test_small_query_without_token_reaches_auth(client: TestClient) -> None:
+    assert client.post("/api/query", json={"question": "hi"}).status_code == 401

@@ -13,6 +13,7 @@ from app.core.errors import (
     DuplicateDocumentError,
     FileTooLargeError,
     InvalidDocumentError,
+    QuotaExceededError,
     RepositoryUnavailableError,
     StorageUnavailableError,
     UnsupportedFileTypeError,
@@ -27,6 +28,7 @@ _CLIENT_ERRORS: dict[type[Exception], int] = {
     InvalidDocumentError: 422,
     DocumentLimitError: 403,
     DocumentNotFoundError: 404,
+    QuotaExceededError: 429,
 }
 
 

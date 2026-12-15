@@ -151,6 +151,9 @@ class GeminiLLM:
                 await self._sleep(_BACKOFF_SECONDS * 2**attempt)
                 attempt += 1
 
+    async def aclose(self) -> None:
+        await self._client.aio.aclose()
+
     async def _read[T](self, make: Callable[[], Awaitable[T]], deadline: float) -> T:
         """Await one read under min(per-read limit, time left); raise TimeoutError if none."""
         remaining = deadline - self._clock()

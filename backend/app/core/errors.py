@@ -69,3 +69,10 @@ class LLMIncompleteError(Exception):
 
     def __init__(self) -> None:
         super().__init__("The answer was blocked or incomplete. Try rephrasing the question.")
+
+
+class QuotaExceededError(Exception):
+    """The user has used up today's question quota."""
+
+    def __init__(self) -> None:
+        super().__init__("Daily question limit reached. Try again tomorrow.")

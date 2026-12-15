@@ -82,6 +82,16 @@ order by distance
 limit %(limit)s
 """
 
+# One statement: the conflict branch only increments below the limit, so concurrent requests
+# cannot overshoot it. No row back means the quota is used up. current_date is the DB's (UTC).
+_CONSUME_QUERY = """
+insert into public.usage as u (user_id, usage_date, query_count)
+values (%s, current_date, 1)
+on conflict (user_id, usage_date) do update set query_count = u.query_count + 1
+  where u.query_count < %s
+returning u.query_count
+"""
+
 _GET = """
 select id, user_id, filename, mime_type, size_bytes, page_count, storage_path,
        content_hash, status, error_message, created_at, updated_at
@@ -314,6 +324,16 @@ class PostgresDocumentRepository:
                 return cur.execute(DENSE_SEARCH, params).fetchall()
 
         return self._with_retries(run)
+
+    def consume_query(self, user_id: UUID, limit: int) -> bool:
+        if limit < 1:
+            raise ValueError("limit must be >= 1")
+        # Not retried: if the commit succeeded but the reply was lost, a retry would count twice.
+        try:
+            with self._transaction() as conn:
+                return conn.execute(_CONSUME_QUERY, (user_id, limit)).fetchone() is not None
+        except _UNAVAILABLE as exc:
+            raise RepositoryUnavailableError(f"quota failed: {type(exc).__name__}") from exc
 
     def _with_retries[T](self, fn: Callable[[], T]) -> T:
         try:

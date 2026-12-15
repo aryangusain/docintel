@@ -3,7 +3,6 @@
 Same requirements as test_indexing_flow.py. Removes every row and object it creates.
 """
 
-from collections.abc import Iterator
 from uuid import UUID, uuid4
 
 import pytest
@@ -17,49 +16,9 @@ from app.db.documents import (
     vector_literal,
 )
 from app.embedding.fastembed import FastEmbedEmbedder
-from app.ingestion.pipeline import index_document
-from app.ingestion.upload import register_upload
 from app.retrieval.dense import DenseRetriever
-from app.storage.supabase import SupabaseStorage
 
 pytestmark = pytest.mark.integration
-
-ANSWER = "The Zephyr pump is serviced every 37 days by replacing its ceramic impeller."
-FILLER = "Quarterly budgets are reviewed by the finance committee in the main office. "
-
-
-@pytest.fixture
-def embedder(settings: Settings) -> FastEmbedEmbedder:
-    return FastEmbedEmbedder(settings.embedding_model, settings.embedding_batch_size)
-
-
-@pytest.fixture
-def document(
-    settings: Settings,
-    repo: PostgresDocumentRepository,
-    storage: SupabaseStorage,
-    embedder: FastEmbedEmbedder,
-    user_id: UUID,
-) -> Iterator[DocumentRecord]:
-    data = f"Run {uuid4()}\n\n{FILLER * 60}\n\n{ANSWER}\n\n{FILLER * 60}\n".encode()
-    record = register_upload(
-        user_id=user_id,
-        raw_filename="pump-manual.txt",
-        data=data,
-        settings=settings,
-        repository=repo,
-        storage=storage,
-    )
-    try:
-        index_document(
-            record.id, repository=repo, storage=storage, embedder=embedder, settings=settings
-        )
-        indexed = repo.get_for_user(user_id, record.id)
-        assert indexed is not None and indexed.status == "ready"
-        yield indexed
-    finally:  # both idempotent
-        storage.delete(record.storage_path)
-        repo.delete(user_id, record.id)
 
 
 def test_question_finds_the_right_chunk(

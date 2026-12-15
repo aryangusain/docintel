@@ -1,5 +1,5 @@
 import pytest
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
 from app.core.config import ConfigError, RetrievalConfig, Settings
 
@@ -154,14 +154,31 @@ def test_overlap_must_be_smaller_than_chunk(clean_env: pytest.MonkeyPatch) -> No
         make_settings()
 
 
+SECRET_FIELDS = ("database_url", "supabase_secret_key", "supabase_jwt_secret", "gemini_api_key")
+
+
+def test_secret_fields_are_secretstr() -> None:
+    # A plain str here would print in repr(); pytest shows repr(Settings) on failures.
+    for name in SECRET_FIELDS:
+        assert Settings.model_fields[name].annotation is SecretStr, name
+
+
 def test_secrets_not_in_repr(clean_env: pytest.MonkeyPatch) -> None:
-    for key, value in SECRET_ENV.items():
+    values = {
+        "DATABASE_URL": "postgresql://user:db-pass-5f2a@db.example:5432/postgres",
+        "SUPABASE_SECRET_KEY": "sb_secret_key-7c1e",
+        "SUPABASE_JWT_SECRET": "jwt-secret-91bd",
+        "GEMINI_API_KEY": "gemini-key-3d8f",
+    }
+    for key, value in values.items():
         clean_env.setenv(key, value)
     s = make_settings()
-    text = repr(s) + str(s)
-    for key in ("SUPABASE_SECRET_KEY", "SUPABASE_JWT_SECRET", "DATABASE_URL"):
-        assert SECRET_ENV[key] not in text
-    assert SECRET_ENV["GEMINI_API_KEY"] not in text
+    text = repr(s) + str(s) + repr(s.model_dump()) + f"{s}"
+    for value in values.values():
+        assert value not in text
+    assert "db-pass-5f2a" not in text  # not even the password part of the URL
+    assert text.count("**********") >= len(values) * 2
+    assert s.database_url.get_secret_value() == values["DATABASE_URL"]  # still usable
 
 
 def test_settings_is_frozen() -> None:
