@@ -63,7 +63,12 @@ class Settings(BaseSettings):
     supabase_secret_key: SecretStr = SecretStr("")  # sb_secret_..., sent as apikey; not a JWT
     supabase_jwt_secret: SecretStr = SecretStr("")
     database_url: SecretStr = SecretStr("")
-    supabase_storage_bucket: str = "documents"
+    supabase_storage_bucket: str = "documents"  # must match 002_storage_bucket.sql
+
+    # Timeouts and bounded retries for Postgres and Supabase Storage (rule 6)
+    db_timeout_seconds: float = Field(default=5, gt=0)
+    storage_timeout_seconds: float = Field(default=10, gt=0)
+    external_max_retries: int = Field(default=2, ge=0)
 
     # Gemini. The model name always comes from env; never hardcoded.
     gemini_api_key: SecretStr = SecretStr("")

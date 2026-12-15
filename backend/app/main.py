@@ -1,4 +1,4 @@
-"""FastAPI application factory."""
+"""FastAPI application factory and composition root (the only place wiring db/ and storage/)."""
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -9,8 +9,14 @@ from fastapi import Depends, FastAPI
 from pydantic import BaseModel
 
 from app.api.auth import AuthenticatedUser, get_current_user
+from app.api.documents import DOCUMENTS_PATH
+from app.api.documents import router as documents_router
 from app.api.errors import register_error_handlers
+from app.api.limits import MULTIPART_OVERHEAD_BYTES, UploadSizeLimitMiddleware
 from app.core.config import get_settings
+from app.db.documents import PostgresDocumentRepository, create_pool
+from app.ingestion.validate import MIB
+from app.storage.supabase import create_storage
 
 
 class MeResponse(BaseModel):
@@ -18,14 +24,40 @@ class MeResponse(BaseModel):
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    get_settings().validate_for_startup()  # at startup, never at import
-    yield
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    settings = get_settings()
+    settings.validate_for_startup()  # at startup, never at import
+
+    pool = create_pool(settings) if settings.database_url.get_secret_value() else None
+    storage = (
+        create_storage(settings)
+        if settings.supabase_url and settings.supabase_secret_key.get_secret_value()
+        else None
+    )
+    # Unset resources make the document endpoints answer 503 (see app.api.documents).
+    app.state.document_repository = PostgresDocumentRepository(pool, settings) if pool else None
+    app.state.file_storage = storage
+    try:
+        yield
+    finally:
+        if pool is not None:
+            pool.close()
+        if storage is not None:
+            storage.close()
+
+
+def _max_upload_request_bytes() -> int:
+    return get_settings().max_file_size_mb * MIB + MULTIPART_OVERHEAD_BYTES
 
 
 def create_app() -> FastAPI:
     app = FastAPI(title="DocIntel", lifespan=lifespan)
     register_error_handlers(app)
+    # The last middleware added is the outermost. Any CORSMiddleware must be added AFTER
+    # this line so it wraps the size limit and browsers can read the 411/413 responses.
+    app.add_middleware(
+        UploadSizeLimitMiddleware, path=DOCUMENTS_PATH, max_body_bytes=_max_upload_request_bytes
+    )
 
     @app.get("/health")
     def health() -> dict[str, str]:
@@ -35,6 +67,7 @@ def create_app() -> FastAPI:
     def me(user: Annotated[AuthenticatedUser, Depends(get_current_user)]) -> MeResponse:
         return MeResponse(user_id=user.user_id)
 
+    app.include_router(documents_router)
     return app
 
 

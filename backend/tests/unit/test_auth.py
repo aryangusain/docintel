@@ -14,6 +14,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
 from jwt.algorithms import ECAlgorithm
+from pydantic import SecretStr
 
 import app.main as main_module
 from app.api.auth import _jwks_client, verify_token
@@ -230,6 +231,11 @@ def test_lifespan_runs_startup_validation(monkeypatch: pytest.MonkeyPatch) -> No
     calls: list[str] = []
 
     class StubSettings:
+        # No DB or storage configured: lifespan must not open any connection.
+        database_url = SecretStr("")
+        supabase_url = ""
+        supabase_secret_key = SecretStr("")
+
         def validate_for_startup(self) -> None:
             calls.append("validated")
 
