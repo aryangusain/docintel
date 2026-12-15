@@ -1,0 +1,141 @@
+"""Application settings and the single retrieval config object."""
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Any, Literal, Self
+
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# backend/app/core/config.py -> repo root
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+class ConfigError(Exception):
+    """Raised when the configuration is unusable for the current environment."""
+
+
+class RetrievalConfig(BaseModel):
+    """All retrieval parameters. Immutable; use ``with_overrides`` per request."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    dense_candidates: int = Field(default=20, gt=0)
+    keyword_candidates: int = Field(default=20, gt=0)
+    rerank_candidates: int = Field(default=15, gt=0)
+    final_context_chunks: int = Field(default=5, gt=0)
+    rrf_k: int = Field(default=60, gt=0)
+    # Cross-encoder logits can be negative, so this is intentionally unbounded.
+    abstain_score_threshold: float = 0.0
+
+    @model_validator(mode="after")
+    def _check_stage_sizes(self) -> Self:
+        if self.final_context_chunks > self.rerank_candidates:
+            raise ValueError("final_context_chunks must be <= rerank_candidates")
+        if self.rerank_candidates > self.dense_candidates + self.keyword_candidates:
+            raise ValueError("rerank_candidates must be <= dense_candidates + keyword_candidates")
+        return self
+
+    def with_overrides(self, **overrides: Any) -> Self:
+        """Return a new, fully validated config with the given fields replaced."""
+        return self.model_validate({**self.model_dump(), **overrides})
+
+
+_RETRIEVAL_DEFAULTS = RetrievalConfig()
+
+
+class Settings(BaseSettings):
+    """Process-wide settings read from env vars and the repo-root ``.env``."""
+
+    model_config = SettingsConfigDict(
+        env_file=_REPO_ROOT / ".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        frozen=True,
+    )
+
+    environment: Literal["local", "test", "staging", "production"] = "local"
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
+
+    # Supabase (URL and anon key are public; the rest are backend-only secrets)
+    supabase_url: str = ""
+    supabase_anon_key: str = ""
+    supabase_service_role_key: SecretStr = SecretStr("")
+    supabase_jwt_secret: SecretStr = SecretStr("")
+    database_url: SecretStr = SecretStr("")
+    supabase_storage_bucket: str = "documents"
+
+    # Gemini. The model name always comes from env; never hardcoded.
+    gemini_api_key: SecretStr = SecretStr("")
+    gemini_model: str = Field(min_length=1)
+    gemini_thinking_level: Literal["minimal", "low", "medium", "high"] = "low"
+    gemini_timeout_seconds: float = Field(default=30, gt=0)
+    gemini_max_retries: int = Field(default=2, ge=0)
+
+    # Models
+    embedding_model: str = "BAAI/bge-small-en-v1.5"
+    reranker_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
+
+    # Upload limits
+    max_file_size_mb: int = Field(default=5, gt=0)
+    max_pdf_pages: int = Field(default=50, gt=0)
+    max_docs_per_user: int = Field(default=10, gt=0)
+
+    # Chunking (index-time, so not part of RetrievalConfig)
+    chunk_size_tokens: int = Field(default=512, gt=0)
+    chunk_overlap_tokens: int = Field(default=64, ge=0)
+
+    # Retrieval defaults; spec values live once, in RetrievalConfig
+    dense_candidates: int = _RETRIEVAL_DEFAULTS.dense_candidates
+    keyword_candidates: int = _RETRIEVAL_DEFAULTS.keyword_candidates
+    rerank_candidates: int = _RETRIEVAL_DEFAULTS.rerank_candidates
+    final_context_chunks: int = _RETRIEVAL_DEFAULTS.final_context_chunks
+    rrf_k: int = _RETRIEVAL_DEFAULTS.rrf_k
+    abstain_score_threshold: float = _RETRIEVAL_DEFAULTS.abstain_score_threshold
+
+    # Rate limits and quotas
+    rate_limit_per_minute: int = Field(default=30, gt=0)
+    daily_query_quota: int = Field(default=100, gt=0)
+
+    @model_validator(mode="after")
+    def _check_consistency(self) -> Self:
+        if self.chunk_overlap_tokens >= self.chunk_size_tokens:
+            raise ValueError("chunk_overlap_tokens must be < chunk_size_tokens")
+        self.retrieval_defaults()  # surface invalid retrieval env values at startup
+        return self
+
+    def retrieval_defaults(self) -> RetrievalConfig:
+        """Build the env-configured default RetrievalConfig."""
+        return RetrievalConfig(
+            dense_candidates=self.dense_candidates,
+            keyword_candidates=self.keyword_candidates,
+            rerank_candidates=self.rerank_candidates,
+            final_context_chunks=self.final_context_chunks,
+            rrf_k=self.rrf_k,
+            abstain_score_threshold=self.abstain_score_threshold,
+        )
+
+    def validate_for_startup(self) -> None:
+        """Fail fast in production if any required secret is empty.
+
+        Empty defaults are allowed elsewhere so tests and CI need no real keys.
+        Only field names are reported, never values.
+        """
+        if self.environment != "production":
+            return
+        required: dict[str, str] = {
+            "supabase_url": self.supabase_url,
+            "supabase_anon_key": self.supabase_anon_key,
+            "supabase_service_role_key": self.supabase_service_role_key.get_secret_value(),
+            "supabase_jwt_secret": self.supabase_jwt_secret.get_secret_value(),
+            "database_url": self.database_url.get_secret_value(),
+            "gemini_api_key": self.gemini_api_key.get_secret_value(),
+        }
+        missing = [name for name, value in required.items() if not value.strip()]
+        if missing:
+            raise ConfigError(f"Missing required settings for production: {', '.join(missing)}")
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()  # type: ignore[call-arg]  # required fields come from env

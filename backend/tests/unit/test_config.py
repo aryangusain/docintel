@@ -1,0 +1,180 @@
+import pytest
+from pydantic import ValidationError
+
+from app.core.config import ConfigError, RetrievalConfig, Settings
+
+SECRET_ENV = {
+    "SUPABASE_URL": "https://example.supabase.co",
+    "SUPABASE_ANON_KEY": "anon-value",
+    "SUPABASE_SERVICE_ROLE_KEY": "service-role-value",
+    "SUPABASE_JWT_SECRET": "jwt-value",
+    "DATABASE_URL": "postgresql://u:p@localhost:5432/db",
+    "GEMINI_API_KEY": "gemini-value",
+}
+
+
+@pytest.fixture(autouse=True)
+def clean_env(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
+    """Remove any Settings-related env vars from the developer's shell."""
+    for name in Settings.model_fields:
+        monkeypatch.delenv(name.upper(), raising=False)
+    monkeypatch.setenv("GEMINI_MODEL", "test-model")
+    return monkeypatch
+
+
+def make_settings() -> Settings:
+    return Settings(_env_file=None)  # type: ignore[call-arg]
+
+
+# --- RetrievalConfig -------------------------------------------------------
+
+
+def test_retrieval_defaults_match_spec() -> None:
+    cfg = RetrievalConfig()
+    assert cfg.dense_candidates == 20
+    assert cfg.keyword_candidates == 20
+    assert cfg.rerank_candidates == 15
+    assert cfg.final_context_chunks == 5
+    assert cfg.rrf_k == 60
+    assert cfg.abstain_score_threshold == 0.0
+
+
+def test_retrieval_config_is_frozen() -> None:
+    cfg = RetrievalConfig()
+    with pytest.raises(ValidationError):
+        cfg.rrf_k = 10  # type: ignore[misc]
+
+
+def test_retrieval_config_rejects_unknown_fields() -> None:
+    with pytest.raises(ValidationError):
+        RetrievalConfig(unknown=1)  # type: ignore[call-arg]
+
+
+def test_with_overrides_returns_new_validated_copy() -> None:
+    base = RetrievalConfig()
+    updated = base.with_overrides(rrf_k=10, final_context_chunks=3)
+    assert updated.rrf_k == 10
+    assert updated.final_context_chunks == 3
+    assert base.rrf_k == 60
+    assert base.final_context_chunks == 5
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"dense_candidates": 0},
+        {"rrf_k": -1},
+        {"final_context_chunks": 16},
+        {"dense_candidates": 5, "keyword_candidates": 5, "rerank_candidates": 11},
+        {"not_a_field": 1},
+    ],
+)
+def test_with_overrides_rejects_invalid(overrides: dict[str, int]) -> None:
+    with pytest.raises(ValidationError):
+        RetrievalConfig().with_overrides(**overrides)
+
+
+def test_abstain_threshold_allows_negative_logits() -> None:
+    assert RetrievalConfig(abstain_score_threshold=-3.5).abstain_score_threshold == -3.5
+
+
+# --- Settings --------------------------------------------------------------
+
+
+def test_settings_reads_env(clean_env: pytest.MonkeyPatch) -> None:
+    clean_env.setenv("GEMINI_MODEL", "some-flash-model")
+    clean_env.setenv("GEMINI_THINKING_LEVEL", "minimal")
+    clean_env.setenv("MAX_FILE_SIZE_MB", "7")
+    s = make_settings()
+    assert s.gemini_model == "some-flash-model"
+    assert s.gemini_thinking_level == "minimal"
+    assert s.max_file_size_mb == 7
+    assert s.environment == "local"
+
+
+def test_settings_defaults() -> None:
+    s = make_settings()
+    assert s.gemini_thinking_level == "low"
+    assert s.chunk_size_tokens == 512
+    assert s.chunk_overlap_tokens == 64
+    assert s.max_pdf_pages == 50
+    assert s.max_docs_per_user == 10
+    assert s.retrieval_defaults() == RetrievalConfig()
+
+
+def test_missing_gemini_model_raises(clean_env: pytest.MonkeyPatch) -> None:
+    clean_env.delenv("GEMINI_MODEL")
+    with pytest.raises(ValidationError):
+        make_settings()
+
+
+def test_env_flows_into_retrieval_defaults(clean_env: pytest.MonkeyPatch) -> None:
+    clean_env.setenv("DENSE_CANDIDATES", "30")
+    clean_env.setenv("ABSTAIN_SCORE_THRESHOLD", "-2.0")
+    cfg = make_settings().retrieval_defaults()
+    assert cfg.dense_candidates == 30
+    assert cfg.abstain_score_threshold == -2.0
+
+
+def test_invalid_retrieval_env_fails_at_construction(clean_env: pytest.MonkeyPatch) -> None:
+    clean_env.setenv("FINAL_CONTEXT_CHUNKS", "50")
+    with pytest.raises(ValidationError):
+        make_settings()
+
+
+def test_invalid_thinking_level_rejected(clean_env: pytest.MonkeyPatch) -> None:
+    clean_env.setenv("GEMINI_THINKING_LEVEL", "extreme")
+    with pytest.raises(ValidationError):
+        make_settings()
+
+
+def test_overlap_must_be_smaller_than_chunk(clean_env: pytest.MonkeyPatch) -> None:
+    clean_env.setenv("CHUNK_SIZE_TOKENS", "64")
+    clean_env.setenv("CHUNK_OVERLAP_TOKENS", "64")
+    with pytest.raises(ValidationError):
+        make_settings()
+
+
+def test_secrets_not_in_repr(clean_env: pytest.MonkeyPatch) -> None:
+    for key, value in SECRET_ENV.items():
+        clean_env.setenv(key, value)
+    s = make_settings()
+    text = repr(s) + str(s)
+    for key in ("SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_JWT_SECRET", "DATABASE_URL"):
+        assert SECRET_ENV[key] not in text
+    assert SECRET_ENV["GEMINI_API_KEY"] not in text
+
+
+def test_settings_is_frozen() -> None:
+    s = make_settings()
+    with pytest.raises(ValidationError):
+        s.gemini_model = "other"  # type: ignore[misc]
+
+
+# --- Startup check ---------------------------------------------------------
+
+
+def test_startup_check_raises_in_production_with_empty_secrets(
+    clean_env: pytest.MonkeyPatch,
+) -> None:
+    clean_env.setenv("ENVIRONMENT", "production")
+    clean_env.setenv("SUPABASE_URL", SECRET_ENV["SUPABASE_URL"])
+    with pytest.raises(ConfigError) as exc:
+        make_settings().validate_for_startup()
+    message = str(exc.value)
+    assert "gemini_api_key" in message
+    assert "database_url" in message
+    assert "supabase_url" not in message
+
+
+def test_startup_check_passes_in_production_with_all_secrets(
+    clean_env: pytest.MonkeyPatch,
+) -> None:
+    clean_env.setenv("ENVIRONMENT", "production")
+    for key, value in SECRET_ENV.items():
+        clean_env.setenv(key, value)
+    make_settings().validate_for_startup()
+
+
+def test_startup_check_skipped_outside_production() -> None:
+    make_settings().validate_for_startup()
