@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, NavLink, Outlet, Route, Routes } from 'react-r
 import { AuthProvider } from './auth/AuthProvider'
 import { useAuth, type AuthUser } from './auth/context'
 import { LoginPage } from './auth/LoginPage'
+import { SHELL_INSET, Wordmark } from './components/Wordmark'
 import { ChatPage } from './chat/ChatPage'
 import { DocumentsPage } from './documents/DocumentsPage'
 import { supabase } from './lib/supabase'
@@ -29,8 +30,10 @@ const NAV = [
 function ProtectedLayout({ user }: { user: AuthUser }) {
   return (
     <div className="min-h-screen md:flex">
-      <header className="flex items-center gap-3 border-b border-divider bg-surface px-4 py-2 md:sticky md:top-0 md:h-screen md:w-56 md:shrink-0 md:flex-col md:items-stretch md:gap-6 md:border-r md:border-b-0 md:px-3 md:py-4">
-        <span className="font-semibold md:px-2.5">DocIntel</span>
+      <header
+        className={`flex items-center gap-3 border-b border-divider bg-surface ${SHELL_INSET} md:sticky md:top-0 md:h-screen md:w-56 md:shrink-0 md:flex-col md:items-stretch md:gap-6 md:border-r md:border-b-0`}
+      >
+        <Wordmark />
         <nav aria-label="Main" className="flex gap-1 md:flex-col">
           {NAV.map(({ to, label, Icon }) => (
             <NavLink key={to} to={to} className={navLink}>
@@ -48,7 +51,7 @@ function ProtectedLayout({ user }: { user: AuthUser }) {
           </span>
           <button
             type="button"
-            className="btn btn-ghost md:justify-start"
+            className={`${navLink({ isActive: false })} cursor-pointer`}
             onClick={() => void supabase.auth.signOut()}
           >
             <LogOut aria-hidden="true" className="size-4" />

@@ -1,4 +1,5 @@
 import { useId, useRef, useState, type FormEvent } from 'react'
+import { SHELL_INSET, Wordmark } from '../components/Wordmark'
 import { supabase } from '../lib/supabase'
 
 type Mode = 'login' | 'signup'
@@ -63,13 +64,13 @@ export function LoginPage() {
 
   const isLogin = mode === 'login'
   return (
-    <div className="grid min-h-screen lg:grid-cols-2">
+    <div className="relative grid min-h-screen lg:grid-cols-2">
+      <header className={`absolute top-0 left-0 ${SHELL_INSET}`}>
+        <Wordmark />
+      </header>
       <main className="flex flex-col justify-center px-6 py-12 sm:px-12">
         <div className="w-full max-w-sm">
-          <p className="font-semibold">DocIntel</p>
-          <h1 className="mt-6 text-title font-semibold">
-            {isLogin ? 'Log in' : 'Create an account'}
-          </h1>
+          <h1 className="text-title font-semibold">{isLogin ? 'Log in' : 'Create an account'}</h1>
 
           <form
             onSubmit={submit}

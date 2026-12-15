@@ -53,7 +53,7 @@ describe('documents page', () => {
     fetchMock.mockResolvedValue(jsonResponse([]))
     render(<DocumentsPage />)
     await flush()
-    expect(screen.getByText('Upload your first document')).toBeInTheDocument()
+    expect(screen.getByText(/No documents yet/)).toBeInTheDocument()
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
   })
 
@@ -104,8 +104,40 @@ describe('documents page', () => {
     await flush()
     const body = calls('POST')[0][1]?.body as FormData
     expect((body.get('file') as File).name).toBe('manual.pdf')
-    expect(screen.getByRole('status')).toHaveTextContent('Uploaded manual.pdf')
+    expect(screen.getByRole('status')).toHaveTextContent('manual.pdf is ready to search.')
     expect(screen.getByText('Ready')).toBeInTheDocument()
+  })
+
+  describe('upload message', () => {
+    async function uploadOne(next: DocumentItem[]) {
+      fetchMock.mockResolvedValueOnce(jsonResponse([]))
+      fetchMock.mockResolvedValueOnce(jsonResponse(doc('pending'), 201))
+      fetchMock.mockResolvedValueOnce(jsonResponse([doc('pending')]))
+      fetchMock.mockResolvedValue(jsonResponse(next))
+      render(<DocumentsPage />)
+      await flush()
+      pick(new File(['hello'], 'manual.pdf'))
+      await flush()
+      expect(screen.getByRole('status')).toHaveTextContent(
+        'Uploaded manual.pdf. It can be searched once it is ready.',
+      )
+      await advance(POLL_MS)
+    }
+
+    it('changes to "ready to search" when the document is ready', async () => {
+      await uploadOne([doc('ready')])
+      expect(screen.getByRole('status')).toHaveTextContent('manual.pdf is ready to search.')
+    })
+
+    it('clears when the document fails', async () => {
+      await uploadOne([doc('failed', { error_message: 'No text found.' })])
+      expect(screen.getByRole('status')).toBeEmptyDOMElement()
+    })
+
+    it('clears when the document is deleted elsewhere', async () => {
+      await uploadOne([])
+      expect(screen.getByRole('status')).toBeEmptyDOMElement()
+    })
   })
 
   it('polls while a document is in progress and stops when ready', async () => {
@@ -257,7 +289,7 @@ describe('documents page', () => {
     fetchMock.mockResolvedValue(jsonResponse([]))
     fireEvent.click(screen.getByRole('button', { name: 'Delete', hidden: true }))
     await flush()
-    expect(screen.getByText('Upload your first document')).toBeInTheDocument()
+    expect(screen.getByText(/No documents yet/)).toBeInTheDocument()
     expect(screen.getByLabelText('Choose file')).toHaveFocus()
   })
 
@@ -267,7 +299,7 @@ describe('documents page', () => {
     fetchMock.mockResolvedValue(jsonResponse([doc('pending')]))
     render(<DocumentsPage />)
     await flush()
-    const zone = screen.getByText('Upload your first document').closest('div')!.parentElement!
+    const zone = screen.getByText('Drop a file here to upload').closest('div')!.parentElement!
     const file = new File(['hello'], 'manual.pdf')
 
     fireEvent.dragOver(zone, { dataTransfer: { types: ['Files'], files: [file] } })

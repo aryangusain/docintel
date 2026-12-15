@@ -50,6 +50,8 @@ export function DocumentsPage() {
   const [listError, setListError] = useState<string | null>(null)
   const [uploadError, setUploadError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  // The last upload: its message follows the document's status until another message replaces it.
+  const [uploaded, setUploaded] = useState<DocumentItem | null>(null)
   const [uploading, setUploading] = useState(false)
   const [dragging, setDragging] = useState(false)
   const [toDelete, setToDelete] = useState<DocumentItem | null>(null)
@@ -92,6 +94,7 @@ export function DocumentsPage() {
   async function upload(file: File) {
     setUploadError(null)
     setNotice(null)
+    setUploaded(null)
     if (file.size > MAX_FILE_MB * 1024 * 1024) {
       setUploadError(`The file exceeds the ${MAX_FILE_MB} MB limit.`)
       return
@@ -99,7 +102,8 @@ export function DocumentsPage() {
     setUploading(true)
     try {
       const doc = await uploadDocument(file)
-      setNotice(`Uploaded ${doc.filename}. It can be searched once it is ready.`)
+      setUploaded(doc)
+      setDocs((prev) => [doc, ...(prev ?? []).filter((d) => d.id !== doc.id)])
       setGeneration((g) => g + 1)
     } catch (err) {
       setUploadError(errorText(err))
@@ -131,6 +135,7 @@ export function DocumentsPage() {
     const files = event.dataTransfer.files
     if (files.length > 1) {
       setNotice(null)
+      setUploaded(null)
       setUploadError('Drop one file at a time.')
     } else if (files[0]) {
       void upload(files[0])
@@ -173,6 +178,7 @@ export function DocumentsPage() {
       setToDelete(null)
       setDeleting(false)
       setNotice(`Deleted ${doc.filename}.`)
+      setUploaded(null)
       setUploadError(null)
     })
     ;(neighbour ? deleteButtons.current.get(neighbour.id) : inputRef.current)?.focus()
@@ -180,6 +186,14 @@ export function DocumentsPage() {
   }
 
   const empty = docs !== null && docs.length === 0
+  const uploadedStatus = uploaded && docs?.find((d) => d.id === uploaded.id)?.status
+  const message = !uploaded
+    ? notice
+    : uploadedStatus === 'ready'
+      ? `${uploaded.filename} is ready to search.`
+      : uploadedStatus === 'pending' || uploadedStatus === 'indexing'
+        ? `Uploaded ${uploaded.filename}. It can be searched once it is ready.`
+        : null // failed or deleted: the upload message clears
 
   return (
     <section aria-labelledby="documents-heading">
@@ -192,18 +206,14 @@ export function DocumentsPage() {
         onDragOver={onDragOver}
         onDragLeave={onDragLeave}
         onDrop={onDrop}
-        className={`mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md border px-4 transition-colors duration-150 ${
-          empty ? 'flex-col justify-center py-16 text-center' : 'py-3'
-        } ${dragging ? 'border-info bg-raised' : 'border-dashed border-control bg-surface'}`}
+        className={`mt-4 flex min-h-20 flex-wrap items-center gap-x-4 gap-y-2 rounded-md border px-4 py-3 transition-colors duration-150 ${
+          dragging ? 'border-info bg-raised' : 'border-dashed border-control bg-surface'
+        }`}
       >
-        <Upload aria-hidden="true" className={`text-muted ${empty ? 'size-6' : 'size-4'}`} />
-        <div className={empty ? '' : 'mr-auto'}>
+        <Upload aria-hidden="true" className="size-5 text-muted" />
+        <div className="mr-auto">
           <p className="font-medium">
-            {dragging
-              ? 'Drop to upload'
-              : empty
-                ? 'Upload your first document'
-                : 'Drop a file here to upload'}
+            {dragging ? 'Drop to upload' : 'Drop a file here to upload'}
           </p>
           <p className="text-small text-muted">PDF, DOCX or TXT, up to {MAX_FILE_MB} MB.</p>
         </div>
@@ -228,7 +238,7 @@ export function DocumentsPage() {
         {uploadError}
       </p>
       <p role="status" className="mt-3 text-muted empty:hidden">
-        {notice}
+        {message}
       </p>
       {listError && (
         <p className="mt-3 text-danger">
@@ -237,6 +247,9 @@ export function DocumentsPage() {
       )}
 
       {docs === null && !listError && <p className="mt-6 text-muted">Loading documents…</p>}
+      {empty && (
+        <p className="mt-6 text-muted">No documents yet. Files you upload are listed here.</p>
+      )}
 
       {docs !== null && docs.length > 0 && (
         <div className="mt-6 overflow-x-auto rounded-md border border-divider">
