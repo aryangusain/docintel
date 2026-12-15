@@ -3,7 +3,7 @@
 Production-oriented RAG platform: upload PDF/DOCX/TXT, ask questions, get streamed answers with verifiable citations. Differentiators: retrieval playground, metrics-backed evaluation dashboard, security and observability. Full spec: `docs/SPEC.md`.
 
 ## Stack (do not add dependencies without asking)
-- Frontend: React, TypeScript (strict), Vite, Tailwind CSS v4 (via `@tailwindcss/vite`, no tailwind.config.js), Recharts, react-router-dom, @supabase/supabase-js, Vitest + Testing Library
+- Frontend: React, TypeScript (strict), Vite, Tailwind CSS v4 (via `@tailwindcss/vite`, no tailwind.config.js), Recharts, react-router-dom, @supabase/supabase-js, lucide-react, @fontsource-variable/ibm-plex-sans, @fontsource/ibm-plex-mono, Vitest + Testing Library
 - Backend: Python 3.13.15 (CI and local must both stay on 3.13), FastAPI, Pydantic, pydantic-settings, Pytest (asyncio_mode=auto), Ruff
 - Node: 24.21.0 (CI and local must both stay on Node 24)
 - RAG: LlamaIndex for node/document objects ONLY. Retrieval, RRF, dedup, token budgeting are custom code. The LLM uses `google-genai` directly behind the `core/llm.py` protocol, not the LlamaIndex LLM wrapper.
@@ -72,6 +72,16 @@ npm run dev
 # full stack (Phase 5)
 docker compose up --build
 ```
+
+## UI design rules (frontend)
+- Dark only (`color-scheme: dark`), no theme toggle, no light styles. Tokens live once in `frontend/src/index.css` (`@theme`): bg, surface, raised, text, muted, control, divider, evidence, danger, success, info. Use them; no new hex values in components.
+- Evidence yellow (`evidence`) is ONLY for citations and highlighted source text. Never for brand, buttons, links or focus. Focus ring is `info`; primary buttons are `text` on `bg`.
+- Fonts: IBM Plex Sans for UI; IBM Plex Mono (`data` utility) only for data: sizes, pages, scores, latency, dates. Self-hosted via @fontsource, no remote assets.
+- Icons: lucide-react, only where they help scanning, `aria-hidden` next to visible text or an `aria-label` on icon-only buttons.
+- Dense tool UI: tables over card grids, left-aligned, no cards inside cards. Radius 6px or less. No gradients, glows, glass blur, pill shapes everywhere, emoji, oversized headings, slogans or centered marketing text.
+- Motion only as feedback, under 200 ms; continuous indicators (indexing spinner) are `motion-safe:` only.
+- WCAG AA text contrast, control borders 3:1 (`divider` is decorative only), visible focus on every control. Shared controls: `btn`, `btn-primary`, `btn-danger`, `btn-ghost`, `field`; confirmations use `components/ConfirmDialog` (native `<dialog>`), never `window.confirm`.
+- App shell: left sidebar (top bar on small screens); Playground and Evaluation get nav entries in Phase 4.
 
 ## Conventions
 - Python: type hints everywhere, Pydantic models at API boundaries, Ruff-clean (rules E,F,I,B,UP,S; line length 100), structured JSON logs with request ID.

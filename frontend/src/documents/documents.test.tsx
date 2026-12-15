@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { jsonResponse } from '../test/http'
 import { makeSession, resetAuth } from '../test/supabaseMock'
@@ -45,7 +45,7 @@ afterEach(() => {
 })
 
 function pick(file: File) {
-  fireEvent.change(screen.getByLabelText('Upload a document'), { target: { files: [file] } })
+  fireEvent.change(screen.getByLabelText('Choose file'), { target: { files: [file] } })
 }
 
 describe('documents page', () => {
@@ -53,7 +53,8 @@ describe('documents page', () => {
     fetchMock.mockResolvedValue(jsonResponse([]))
     render(<DocumentsPage />)
     await flush()
-    expect(screen.getByText('No documents yet')).toBeInTheDocument()
+    expect(screen.getByText('Upload your first document')).toBeInTheDocument()
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
   })
 
   it('shows a failed document with its error and a text status', async () => {
@@ -162,27 +163,122 @@ describe('documents page', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
-  it('asks before deleting; cancel sends nothing', async () => {
-    fetchMock.mockResolvedValue(jsonResponse([doc('ready')]))
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  function dialog() {
+    return screen.getByRole('dialog', { hidden: true }) as HTMLDialogElement
+  }
+
+  async function openDelete(docs: DocumentItem[], name = 'manual.pdf') {
+    fetchMock.mockResolvedValueOnce(jsonResponse(docs))
     render(<DocumentsPage />)
     await flush()
-    fireEvent.click(screen.getByRole('button', { name: 'Delete manual.pdf' }))
-    expect(confirm).toHaveBeenCalledOnce()
+    fireEvent.click(screen.getByRole('button', { name: `Delete ${name}` }))
+  }
+
+  const two = [doc('ready'), doc('ready', { id: 'd2', filename: 'notes.txt' })]
+
+  it('asks in a dialog, focused on Cancel; Cancel sends nothing', async () => {
+    await openDelete([doc('ready')])
+    const d = dialog()
+    expect(d.open).toBe(true)
+    expect(d).toHaveTextContent('Delete document?')
+    expect(d).toHaveTextContent('manual.pdf')
+    expect(d).toHaveTextContent("This can't be undone.")
+    expect(screen.getByRole('button', { name: 'Cancel', hidden: true })).toHaveFocus()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel', hidden: true }))
+    expect(d.open).toBe(false)
+    expect(calls('DELETE')).toHaveLength(0)
+    expect(screen.getByRole('button', { name: 'Delete manual.pdf' })).toHaveFocus()
+  })
+
+  it('cancels on Escape', async () => {
+    await openDelete([doc('ready')])
+    const escape = new Event('cancel', { cancelable: true })
+    fireEvent(dialog(), escape)
+    expect(dialog().open).toBe(false)
     expect(calls('DELETE')).toHaveLength(0)
   })
 
-  it('deletes after confirmation and treats 404 as already gone', async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse([doc('ready')]))
-    fetchMock.mockResolvedValueOnce(jsonResponse({ detail: 'Document not found.' }, 404))
+  it('disables both buttons and blocks Escape while deleting', async () => {
+    await openDelete([doc('ready')])
+    let finish: (r: Response) => void = () => {}
+    fetchMock.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)))
     fetchMock.mockResolvedValue(jsonResponse([]))
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
-    render(<DocumentsPage />)
+    fireEvent.click(screen.getByRole('button', { name: 'Delete', hidden: true }))
     await flush()
-    fireEvent.click(screen.getByRole('button', { name: 'Delete manual.pdf' }))
+    expect(screen.getByRole('button', { name: 'Cancel', hidden: true })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Deleting…', hidden: true })).toBeDisabled()
+    const escape = new Event('cancel', { cancelable: true })
+    fireEvent(dialog(), escape)
+    expect(escape.defaultPrevented).toBe(true)
+    expect(dialog().open).toBe(true)
+
+    finish(new Response(null, { status: 204 }))
+    await flush()
+    expect(dialog().open).toBe(false)
+  })
+
+  it('shows a failure inside the dialog and keeps it open', async () => {
+    await openDelete([doc('ready')])
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ detail: 'Service temporarily unavailable. Try again later.' }, 503),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Delete', hidden: true }))
+    await flush()
+    expect(dialog().open).toBe(true)
+    expect(within(dialog()).getByRole('alert', { hidden: true })).toHaveTextContent(
+      'Service temporarily unavailable',
+    )
+    expect(screen.getByRole('button', { name: 'Cancel', hidden: true })).toBeEnabled()
+    expect(screen.getByText('manual.pdf', { selector: 'td p' })).toBeInTheDocument()
+  })
+
+  it('deletes, treats 404 as already gone, and moves focus to the next row', async () => {
+    await openDelete(two)
+    fetchMock.mockResolvedValueOnce(jsonResponse({ detail: 'Document not found.' }, 404))
+    fetchMock.mockResolvedValue(jsonResponse([two[1]]))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete', hidden: true }))
     await flush()
     expect(calls('DELETE')[0][0]).toBe('/api/documents/d1')
-    expect(screen.queryByRole('alert')).toBeEmptyDOMElement()
-    expect(screen.getByText('No documents yet')).toBeInTheDocument()
+    expect(dialog().open).toBe(false)
+    expect(screen.queryByRole('button', { name: 'Delete manual.pdf' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Delete notes.txt' })).toHaveFocus()
+  })
+
+  it('moves focus to the previous row, or to the upload control when none is left', async () => {
+    await openDelete(two, 'notes.txt')
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }))
+    fetchMock.mockResolvedValueOnce(jsonResponse([two[0]]))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete', hidden: true }))
+    await flush()
+    expect(screen.getByRole('button', { name: 'Delete manual.pdf' })).toHaveFocus()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete manual.pdf' }))
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }))
+    fetchMock.mockResolvedValue(jsonResponse([]))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete', hidden: true }))
+    await flush()
+    expect(screen.getByText('Upload your first document')).toBeInTheDocument()
+    expect(screen.getByLabelText('Choose file')).toHaveFocus()
+  })
+
+  it('uploads a dropped file and rejects several at once', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse([]))
+    fetchMock.mockResolvedValueOnce(jsonResponse(doc('pending'), 201))
+    fetchMock.mockResolvedValue(jsonResponse([doc('pending')]))
+    render(<DocumentsPage />)
+    await flush()
+    const zone = screen.getByText('Upload your first document').closest('div')!.parentElement!
+    const file = new File(['hello'], 'manual.pdf')
+
+    fireEvent.dragOver(zone, { dataTransfer: { types: ['Files'], files: [file] } })
+    expect(screen.getByText('Drop to upload')).toBeInTheDocument()
+    fireEvent.drop(zone, { dataTransfer: { types: ['Files'], files: [file, file] } })
+    expect(screen.getByRole('alert')).toHaveTextContent('Drop one file at a time.')
+    expect(calls('POST')).toHaveLength(0)
+
+    fireEvent.drop(zone, { dataTransfer: { types: ['Files'], files: [file] } })
+    await flush()
+    expect(calls('POST')).toHaveLength(1)
+    expect(screen.getByText('Waiting')).toBeInTheDocument()
   })
 })

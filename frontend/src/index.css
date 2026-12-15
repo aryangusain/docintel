@@ -1,46 +1,49 @@
 @import 'tailwindcss';
 
 /*
- * Design tokens: the one place for colour, type and spacing. Every page (library, chat,
- * playground, evaluation) uses these through Tailwind classes such as text-ink, bg-canvas,
- * border-line, text-accent. All text colours meet WCAG AA on paper and canvas.
+ * Design tokens: the one place for colour, type and shape. Dark only. Every page uses them
+ * through Tailwind classes (bg-surface, text-muted, border-divider, text-evidence...).
+ * Contrast on bg / surface / raised: text 15.3/14.0/12.4, muted 8.0/7.4/6.5, danger, success,
+ * info and evidence all above 6.5; control borders above 3.5 (WCAG 1.4.11).
+ * Divider is decorative only (about 1.4:1): never the sole boundary of a control.
+ * Evidence yellow is ONLY for citations and highlighted source text.
  */
 @theme {
-  --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-  --font-mono: ui-monospace, 'Cascadia Mono', 'SF Mono', Menlo, Consolas, monospace;
+  --font-sans: 'IBM Plex Sans Variable', system-ui, 'Segoe UI', Roboto, Arial, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, 'Cascadia Mono', Menlo, Consolas, monospace;
 
-  /* Type scale (body 15px) */
+  /* Type scale (body 14px, dense tool UI) */
   --text-small: 0.8125rem;
   --text-small--line-height: 1.25rem;
-  --text-body: 0.9375rem;
-  --text-body--line-height: 1.5rem;
-  --text-title: 1.375rem;
-  --text-title--line-height: 1.875rem;
+  --text-body: 0.875rem;
+  --text-body--line-height: 1.375rem;
+  --text-title: 1.25rem;
+  --text-title--line-height: 1.75rem;
+
+  /* Shape: 6px or less everywhere */
+  --radius-sm: 0.25rem;
+  --radius-md: 0.375rem;
 
   /* Colour */
-  --color-ink: #18212c; /* body text, 16.2:1 on paper */
-  --color-muted: #4d5866; /* secondary text, 7.2:1 on paper */
-  --color-paper: #ffffff; /* panels and tables */
-  --color-canvas: #f3f5f7; /* page background */
-  --color-line: #d3d9e0; /* dividers (non-text) */
-  --color-control: #7c8794; /* input borders, 3.6:1 on paper (WCAG 1.4.11 needs 3:1) */
-  --color-accent: #1e5a87; /* links, primary buttons, focus ring, 7.3:1 on paper */
-  --color-accent-strong: #164568;
-  --color-accent-soft: #e7f0f7;
-  --color-ok: #17663a;
-  --color-ok-soft: #e4f2e9;
-  --color-warn: #8a4b00;
-  --color-warn-soft: #fbf0dd;
-  --color-danger: #b3261e;
-  --color-danger-soft: #fbe9e7;
+  --color-bg: #121517;
+  --color-surface: #1a1e21;
+  --color-raised: #23282c;
+  --color-text: #e9ebec;
+  --color-muted: #a4adb3;
+  --color-control: #727d85;
+  --color-divider: #30363b;
+  --color-evidence: #f2c94c;
+  --color-danger: #ff8f85;
+  --color-success: #7ccfa2;
+  --color-info: #8db9ee;
 }
 
 @layer base {
   html {
-    background: var(--color-canvas);
-    color: var(--color-ink);
+    color-scheme: dark;
+    background: var(--color-bg);
+    color: var(--color-text);
     font-family: var(--font-sans);
-    font-size: 100%;
   }
 
   body {
@@ -49,53 +52,80 @@
   }
 
   :focus-visible {
-    outline: 2px solid var(--color-accent);
+    outline: 2px solid var(--color-info);
     outline-offset: 2px;
+  }
+
+  ::selection {
+    background: var(--color-info);
+    color: var(--color-bg);
   }
 }
 
-/* Shared controls, reused by later pages. */
+/* Shared controls, reused by later pages. Motion is feedback only and under 200 ms. */
 @utility btn {
   display: inline-flex;
   align-items: center;
-  gap: 0.5rem;
-  border-radius: 0.375rem;
-  border: 1px solid var(--color-line);
-  background: var(--color-paper);
-  color: var(--color-ink);
-  padding: 0.375rem 0.875rem;
+  justify-content: center;
+  gap: 0.375rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-control);
+  background: var(--color-surface);
+  color: var(--color-text);
+  padding: 0.3125rem 0.75rem;
   font-weight: 500;
   cursor: pointer;
-  &:hover {
-    background: var(--color-canvas);
+  transition: background-color 120ms;
+  &:hover:not(:disabled) {
+    background: var(--color-raised);
   }
   &:disabled {
     cursor: not-allowed;
-    opacity: 0.6;
+    opacity: 0.55;
   }
 }
 
 @utility btn-primary {
-  border-color: var(--color-accent);
-  background: var(--color-accent);
-  color: var(--color-paper);
-  &:hover {
-    background: var(--color-accent-strong);
+  border-color: var(--color-text);
+  background: var(--color-text);
+  color: var(--color-bg);
+  &:hover:not(:disabled) {
+    background: #ffffff;
   }
 }
 
 @utility btn-danger {
-  color: var(--color-danger);
-  &:hover {
-    background: var(--color-danger-soft);
+  border-color: var(--color-danger);
+  background: var(--color-danger);
+  color: var(--color-bg);
+  &:hover:not(:disabled) {
+    background: #ffb0a8;
+  }
+}
+
+@utility btn-ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--color-muted);
+  &:hover:not(:disabled) {
+    background: var(--color-raised);
+    color: var(--color-text);
   }
 }
 
 @utility field {
   display: block;
   width: 100%;
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   border: 1px solid var(--color-control);
-  background: var(--color-paper);
-  padding: 0.5rem 0.75rem;
+  background: var(--color-bg);
+  color: var(--color-text);
+  padding: 0.4375rem 0.625rem;
+}
+
+/* Data only: file sizes, pages, scores, latency. */
+@utility data {
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
 }

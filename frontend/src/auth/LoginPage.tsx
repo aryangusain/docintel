@@ -1,10 +1,11 @@
-import { useId, useState, type FormEvent } from 'react'
+import { useId, useRef, useState, type FormEvent } from 'react'
 import { supabase } from '../lib/supabase'
 
 type Mode = 'login' | 'signup'
+type Outcome = 'confirm' | 'exists' | null
 
-export const CONFIRM_EMAIL =
-  'Check your email to confirm your account. If you already have one, log in instead.'
+export const CONFIRM_EMAIL = 'Check your email to confirm your account.'
+export const ACCOUNT_EXISTS = 'An account with this email already exists.'
 
 export function LoginPage() {
   const [mode, setMode] = useState<Mode>('login')
@@ -12,14 +13,15 @@ export function LoginPage() {
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
+  const [outcome, setOutcome] = useState<Outcome>(null)
+  const passwordRef = useRef<HTMLInputElement>(null)
   const id = useId()
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setBusy(true)
     setError(null)
-    setNotice(null)
+    setOutcome(null)
     try {
       if (mode === 'login') {
         const { error } = await supabase.auth.signInWithPassword({ email, password })
@@ -31,9 +33,14 @@ export function LoginPage() {
           password,
           options: { emailRedirectTo: window.location.origin },
         })
-        if (error) setError(error.message)
-        // No session also happens for an existing email, so the wording covers both.
-        else if (!data.session) setNotice(CONFIRM_EMAIL)
+        // With email confirmation on, an existing email returns a user with no identities.
+        if (
+          error?.code === 'user_already_exists' ||
+          (!error && data.user?.identities?.length === 0)
+        )
+          setOutcome('exists')
+        else if (error) setError(error.message)
+        else if (!data.session) setOutcome('confirm')
       }
     } catch {
       setError('Could not reach the sign-in service. Try again.')
@@ -42,74 +49,132 @@ export function LoginPage() {
     }
   }
 
-  function switchMode() {
-    setMode(mode === 'login' ? 'signup' : 'login')
+  function switchTo(next: Mode) {
+    setMode(next)
     setError(null)
-    setNotice(null)
+    setOutcome(null)
+    setPassword('')
+  }
+
+  function logInInstead() {
+    switchTo('login') // keeps the typed email
+    passwordRef.current?.focus()
   }
 
   const isLogin = mode === 'login'
   return (
-    <main className="mx-auto flex min-h-screen max-w-sm flex-col justify-center px-6 py-12">
-      <p className="text-small font-semibold text-accent">DocIntel</p>
-      <h1 className="mt-1 text-title font-semibold">
-        {isLogin ? 'Log in to your library' : 'Create an account'}
-      </h1>
-      <p className="mt-2 text-muted">Ask questions about your documents and check every source.</p>
+    <div className="grid min-h-screen lg:grid-cols-2">
+      <main className="flex flex-col justify-center px-6 py-12 sm:px-12">
+        <div className="w-full max-w-sm">
+          <p className="font-semibold">DocIntel</p>
+          <h1 className="mt-6 text-title font-semibold">
+            {isLogin ? 'Log in' : 'Create an account'}
+          </h1>
 
-      <form
-        onSubmit={submit}
-        className="mt-8 space-y-4 rounded-lg border border-line bg-paper p-6"
-        aria-describedby={error ? `${id}-error` : undefined}
-      >
-        <div>
-          <label htmlFor={`${id}-email`} className="mb-1 block font-medium">
-            Email
-          </label>
-          <input
-            id={`${id}-email`}
-            className="field"
-            type="email"
-            autoComplete="email"
-            required
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-          />
-        </div>
-        <div>
-          <label htmlFor={`${id}-password`} className="mb-1 block font-medium">
-            Password
-          </label>
-          <input
-            id={`${id}-password`}
-            className="field"
-            type="password"
-            autoComplete={isLogin ? 'current-password' : 'new-password'}
-            minLength={isLogin ? undefined : 6}
-            required
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />
-        </div>
+          <form
+            onSubmit={submit}
+            className="mt-6 space-y-4"
+            aria-describedby={error ? `${id}-error` : undefined}
+          >
+            <div>
+              <label htmlFor={`${id}-email`} className="mb-1 block font-medium">
+                Email
+              </label>
+              <input
+                id={`${id}-email`}
+                className="field"
+                type="email"
+                autoComplete="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+            </div>
+            <div>
+              <label htmlFor={`${id}-password`} className="mb-1 block font-medium">
+                Password
+              </label>
+              <input
+                id={`${id}-password`}
+                ref={passwordRef}
+                className="field"
+                type="password"
+                autoComplete={isLogin ? 'current-password' : 'new-password'}
+                minLength={isLogin ? undefined : 6}
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+            </div>
 
-        <div id={`${id}-error`} role="alert" className="empty:hidden text-danger">
-          {error}
-        </div>
-        <div role="status" className="empty:hidden rounded-md bg-accent-soft px-3 py-2">
-          {notice}
-        </div>
+            <p id={`${id}-error`} role="alert" className="text-danger empty:hidden">
+              {error}
+            </p>
+            <div role="status" className="empty:hidden">
+              {outcome === 'confirm' && (
+                <p className="rounded-md border border-control bg-surface px-3 py-2">
+                  {CONFIRM_EMAIL}
+                </p>
+              )}
+              {outcome === 'exists' && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-control bg-surface px-3 py-2">
+                  <span>{ACCOUNT_EXISTS}</span>
+                  <button type="button" className="btn" onClick={logInInstead}>
+                    Log in instead
+                  </button>
+                </div>
+              )}
+            </div>
 
-        <button type="submit" className="btn btn-primary w-full justify-center" disabled={busy}>
-          {busy ? 'Please wait…' : isLogin ? 'Log in' : 'Create account'}
-        </button>
-      </form>
+            <button type="submit" className="btn btn-primary w-full" disabled={busy}>
+              {busy ? 'Please wait…' : isLogin ? 'Log in' : 'Create account'}
+            </button>
+          </form>
 
-      <p className="mt-4 text-center text-muted">
-        {isLogin ? 'New to DocIntel?' : 'Already have an account?'}{' '}
-        <button type="button" className="font-medium text-accent underline" onClick={switchMode}>
-          {isLogin ? 'Create an account' : 'Log in'}
-        </button>
-      </p>
-    </main>
+          <p className="mt-6 text-muted">
+            {isLogin ? 'No account yet?' : 'Already have an account?'}{' '}
+            <button
+              type="button"
+              className="font-medium text-text underline underline-offset-2"
+              onClick={() => switchTo(isLogin ? 'signup' : 'login')}
+            >
+              {isLogin ? 'Create an account' : 'Log in'}
+            </button>
+          </p>
+        </div>
+      </main>
+
+      <aside className="hidden border-l border-divider bg-surface px-12 py-12 lg:flex lg:flex-col lg:justify-center">
+        <ExampleAnswer />
+      </aside>
+    </div>
+  )
+}
+
+/** Static illustration of the product, not real data. */
+function ExampleAnswer() {
+  return (
+    <figure className="max-w-md">
+      <figcaption className="text-small text-muted">Example</figcaption>
+      <div className="mt-3 rounded-md border border-divider bg-bg p-5">
+        <p className="text-small text-muted">How long is the pump covered by the warranty?</p>
+        <p className="mt-2">
+          The pump is covered for 24 months from the date of purchase
+          <span className="data ml-1 text-evidence">[1]</span>.
+        </p>
+        <div className="mt-4 border-t border-divider pt-4">
+          <p className="data text-muted">
+            <span className="text-evidence">[1]</span> pump-manual.pdf, page 12
+          </p>
+          <p className="mt-2 text-small text-muted">
+            Section 7. Warranty.{' '}
+            <mark className="rounded-sm bg-evidence px-0.5 text-bg">
+              The manufacturer warrants the pump for 24 months from the date of purchase
+            </mark>{' '}
+            against defects in materials and workmanship.
+          </p>
+        </div>
+      </div>
+    </figure>
   )
 }

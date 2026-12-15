@@ -1,3 +1,4 @@
+import { FileText, LogOut, MessageSquare } from 'lucide-react'
 import { BrowserRouter, Navigate, NavLink, Outlet, Route, Routes } from 'react-router-dom'
 import { AuthProvider } from './auth/AuthProvider'
 import { useAuth, type AuthUser } from './auth/context'
@@ -15,32 +16,50 @@ function Loading() {
 }
 
 const navLink = ({ isActive }: { isActive: boolean }) =>
-  `rounded-md px-3 py-1.5 font-medium ${isActive ? 'bg-accent-soft text-accent' : 'text-muted hover:text-ink'}`
+  `flex items-center gap-2 rounded-md px-2.5 py-1.5 font-medium ${
+    isActive ? 'bg-raised text-text' : 'text-muted hover:bg-raised hover:text-text'
+  }`
+
+// Playground and Evaluation join this list in Phase 4.
+const NAV = [
+  { to: '/documents', label: 'Documents', Icon: FileText },
+  { to: '/chat', label: 'Chat', Icon: MessageSquare },
+]
 
 function ProtectedLayout({ user }: { user: AuthUser }) {
   return (
-    <div className="min-h-screen">
-      <header className="border-b border-line bg-paper">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-x-6 gap-y-2 px-6 py-3">
-          <span className="font-semibold">DocIntel</span>
-          <nav aria-label="Main" className="flex gap-1">
-            <NavLink to="/documents" className={navLink}>
-              Documents
+    <div className="min-h-screen md:flex">
+      <header className="flex items-center gap-3 border-b border-divider bg-surface px-4 py-2 md:sticky md:top-0 md:h-screen md:w-56 md:shrink-0 md:flex-col md:items-stretch md:gap-6 md:border-r md:border-b-0 md:px-3 md:py-4">
+        <span className="font-semibold md:px-2.5">DocIntel</span>
+        <nav aria-label="Main" className="flex gap-1 md:flex-col">
+          {NAV.map(({ to, label, Icon }) => (
+            <NavLink key={to} to={to} className={navLink}>
+              <Icon aria-hidden="true" className="size-4" />
+              {label}
             </NavLink>
-            <NavLink to="/chat" className={navLink}>
-              Chat
-            </NavLink>
-          </nav>
-          <div className="ml-auto flex items-center gap-3">
-            <span className="text-small text-muted break-all">{user.email}</span>
-            <button type="button" className="btn" onClick={() => void supabase.auth.signOut()}>
-              Log out
-            </button>
-          </div>
+          ))}
+        </nav>
+        <div className="ml-auto flex min-w-0 items-center gap-2 md:mt-auto md:ml-0 md:flex-col md:items-stretch md:border-t md:border-divider md:pt-3">
+          <span
+            className="hidden truncate text-small text-muted sm:block md:px-2.5"
+            title={user.email}
+          >
+            {user.email}
+          </span>
+          <button
+            type="button"
+            className="btn btn-ghost md:justify-start"
+            onClick={() => void supabase.auth.signOut()}
+          >
+            <LogOut aria-hidden="true" className="size-4" />
+            Log out
+          </button>
         </div>
       </header>
-      <main className="mx-auto max-w-5xl px-6 py-8">
-        <Outlet />
+      <main className="min-w-0 flex-1 px-4 py-6 sm:px-8 md:py-8">
+        <div className="mx-auto max-w-5xl">
+          <Outlet />
+        </div>
       </main>
     </div>
   )

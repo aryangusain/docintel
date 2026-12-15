@@ -5,7 +5,7 @@ import { AppRoutes } from '../App'
 import { emitAuth, makeSession, resetAuth, supabase } from '../test/supabaseMock'
 import { AuthProvider } from './AuthProvider'
 import { nextAuthState, type AuthState } from './context'
-import { CONFIRM_EMAIL } from './LoginPage'
+import { ACCOUNT_EXISTS, CONFIRM_EMAIL } from './LoginPage'
 
 vi.mock('../lib/supabase', () => import('../test/supabaseMock'))
 
@@ -58,24 +58,66 @@ describe('login page', () => {
       error: { message: 'Invalid login credentials' },
     })
     renderApp('/documents')
-    await screen.findByRole('heading', { name: 'Log in to your library' })
+    await screen.findByRole('heading', { name: 'Log in' })
     fill()
     fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Invalid login credentials')
   })
 
-  it('asks to confirm the email when sign-up returns no session', async () => {
-    supabase.auth.signUp.mockResolvedValue({ data: { session: null, user: null }, error: null })
+  async function signUp() {
     renderApp('/login')
     fireEvent.click(await screen.findByRole('button', { name: 'Create an account' }))
     fill()
     fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+  }
+
+  it('asks to confirm the email for a new account', async () => {
+    supabase.auth.signUp.mockResolvedValue({
+      data: { session: null, user: { id: 'u1', identities: [{ id: 'i1' }] } },
+      error: null,
+    })
+    await signUp()
     expect(await screen.findByText(CONFIRM_EMAIL)).toBeInTheDocument()
+    expect(screen.queryByText(ACCOUNT_EXISTS)).not.toBeInTheDocument()
     expect(supabase.auth.signUp).toHaveBeenCalledWith({
       email: 'ada@example.com',
       password: 'secret123',
       options: { emailRedirectTo: window.location.origin },
     })
+  })
+
+  it.each([
+    [
+      'a user with no identities',
+      { data: { session: null, user: { id: 'u1', identities: [] } }, error: null },
+    ],
+    [
+      'the user_already_exists error',
+      {
+        data: { session: null, user: null },
+        error: { message: 'User already registered', code: 'user_already_exists' },
+      },
+    ],
+  ])('says the account exists for %s, and Log in instead keeps the email', async (_, result) => {
+    supabase.auth.signUp.mockResolvedValue(result)
+    await signUp()
+    expect(await screen.findByText(ACCOUNT_EXISTS)).toBeInTheDocument()
+    expect(screen.queryByText(CONFIRM_EMAIL)).not.toBeInTheDocument()
+    expect(screen.queryByText('User already registered')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Log in instead' }))
+    expect(screen.getByRole('heading', { name: 'Log in' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Email')).toHaveValue('ada@example.com')
+    expect(screen.getByLabelText('Password')).toHaveFocus()
+  })
+
+  it('shows other sign-up errors as-is', async () => {
+    supabase.auth.signUp.mockResolvedValue({
+      data: { session: null, user: null },
+      error: { message: 'Password is too weak', code: 'weak_password' },
+    })
+    await signUp()
+    expect(await screen.findByRole('alert')).toHaveTextContent('Password is too weak')
   })
 })
 
@@ -86,7 +128,7 @@ describe('signed-in app', () => {
     fetchMock.mockResolvedValue(new Response('[]', { status: 200 }))
     renderApp('/documents')
     fireEvent.click(await screen.findByRole('button', { name: 'Log out' }))
-    expect(await screen.findByRole('heading', { name: 'Log in to your library' })).toBeVisible()
+    expect(await screen.findByRole('heading', { name: 'Log in' })).toBeVisible()
   })
 
   it('ignores repeated SIGNED_IN and TOKEN_REFRESHED for the same user', async () => {
