@@ -16,3 +16,6 @@ if (!HTMLDialogElement.prototype.showModal) {
     this.dispatchEvent(new Event('close'))
   }
 }
+
+// jsdom does not implement scrolling.
+window.scrollTo = () => {}

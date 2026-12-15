@@ -5,6 +5,7 @@ import { useAuth, type AuthUser } from './auth/context'
 import { LoginPage } from './auth/LoginPage'
 import { SHELL_INSET, Wordmark } from './components/Wordmark'
 import { ChatPage } from './chat/ChatPage'
+import { ChatProvider } from './chat/ChatProvider'
 import { DocumentsPage } from './documents/DocumentsPage'
 import { supabase } from './lib/supabase'
 
@@ -61,7 +62,9 @@ function ProtectedLayout({ user }: { user: AuthUser }) {
       </header>
       <main className="min-w-0 flex-1 px-4 py-6 sm:px-8 md:py-8">
         <div className="mx-auto max-w-5xl">
-          <Outlet />
+          <ChatProvider>
+            <Outlet />
+          </ChatProvider>
         </div>
       </main>
     </div>
