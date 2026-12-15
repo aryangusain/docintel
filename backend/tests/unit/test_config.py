@@ -83,11 +83,11 @@ def test_abstain_threshold_allows_negative_logits() -> None:
 
 def test_settings_reads_env(clean_env: pytest.MonkeyPatch) -> None:
     clean_env.setenv("GEMINI_MODEL", "some-flash-model")
-    clean_env.setenv("GEMINI_THINKING_LEVEL", "minimal")
+    clean_env.setenv("GEMINI_THINKING_LEVEL", "high")
     clean_env.setenv("MAX_FILE_SIZE_MB", "7")
     s = make_settings()
     assert s.gemini_model == "some-flash-model"
-    assert s.gemini_thinking_level == "minimal"
+    assert s.gemini_thinking_level == "high"
     assert s.max_file_size_mb == 7
     assert s.environment == "local"
 
@@ -102,8 +102,17 @@ def test_settings_defaults() -> None:
     assert s.retrieval_defaults() == RetrievalConfig()
 
 
-def test_missing_gemini_model_raises(clean_env: pytest.MonkeyPatch) -> None:
+def test_gemini_defaults(clean_env: pytest.MonkeyPatch) -> None:
     clean_env.delenv("GEMINI_MODEL")
+    s = make_settings()
+    assert s.gemini_model == "gemini-3.5-flash-lite"
+    assert (s.gemini_timeout_seconds, s.gemini_max_retries) == (20, 1)
+    assert s.gemini_deadline_seconds == 120
+    assert s.gemini_max_output_tokens == 2048
+
+
+def test_empty_gemini_model_raises(clean_env: pytest.MonkeyPatch) -> None:
+    clean_env.setenv("GEMINI_MODEL", "")
     with pytest.raises(ValidationError):
         make_settings()
 
@@ -122,8 +131,18 @@ def test_invalid_retrieval_env_fails_at_construction(clean_env: pytest.MonkeyPat
         make_settings()
 
 
-def test_invalid_thinking_level_rejected(clean_env: pytest.MonkeyPatch) -> None:
-    clean_env.setenv("GEMINI_THINKING_LEVEL", "extreme")
+@pytest.mark.parametrize("level", ["minimal", "extreme"])
+def test_unsupported_thinking_level_rejected(clean_env: pytest.MonkeyPatch, level: str) -> None:
+    clean_env.setenv("GEMINI_THINKING_LEVEL", level)
+    with pytest.raises(ValidationError):
+        make_settings()
+
+
+def test_gemini_deadline_shorter_than_read_timeout_rejected(
+    clean_env: pytest.MonkeyPatch,
+) -> None:
+    clean_env.setenv("GEMINI_TIMEOUT_SECONDS", "30")
+    clean_env.setenv("GEMINI_DEADLINE_SECONDS", "10")
     with pytest.raises(ValidationError):
         make_settings()
 

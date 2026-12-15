@@ -48,3 +48,24 @@ class RepositoryUnavailableError(Exception):
 
 class StorageUnavailableError(Exception):
     """File storage is unreachable, failed or not configured."""
+
+
+class LLMRateLimitedError(Exception):
+    """The LLM provider rate-limited the request (HTTP 429)."""
+
+    def __init__(self) -> None:
+        super().__init__("The AI service is busy. Please try again in a minute.")
+
+
+class LLMUnavailableError(Exception):
+    """The LLM call failed, timed out or broke off mid-stream."""
+
+    def __init__(self) -> None:
+        super().__init__("The answer could not be generated. Please try again.")
+
+
+class LLMIncompleteError(Exception):
+    """The model produced no usable answer: blocked, stopped for safety or other reasons."""
+
+    def __init__(self) -> None:
+        super().__init__("The answer was blocked or incomplete. Try rephrasing the question.")

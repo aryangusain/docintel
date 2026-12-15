@@ -25,4 +25,5 @@ pythonpath = ["."]
 addopts = "-q -m 'not integration'"
 markers = [
     "integration: needs a real Supabase test project (deselected by default)",
+    "gemini: calls the real Gemini API and spends quota (skipped unless -m names gemini)",
 ]

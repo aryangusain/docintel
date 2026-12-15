@@ -6,10 +6,10 @@ Production-oriented RAG platform: upload PDF/DOCX/TXT, ask questions, get stream
 - Frontend: React, TypeScript (strict), Vite, Tailwind CSS v4 (via `@tailwindcss/vite`, no tailwind.config.js), Recharts, react-router-dom, @supabase/supabase-js, Vitest + Testing Library
 - Backend: Python 3.13.15 (CI and local must both stay on 3.13), FastAPI, Pydantic, pydantic-settings, Pytest (asyncio_mode=auto), Ruff
 - Node: 24.21.0 (CI and local must both stay on Node 24)
-- RAG: LlamaIndex for node/document objects and LLM wrapper ONLY. Retrieval, RRF, dedup, token budgeting are custom code.
+- RAG: LlamaIndex for node/document objects ONLY. Retrieval, RRF, dedup, token budgeting are custom code. The LLM uses `google-genai` directly behind the `core/llm.py` protocol, not the LlamaIndex LLM wrapper.
 - Embeddings: FastEmbed `BAAI/bge-small-en-v1.5` (384-dim)
 - Reranker: MiniLM cross-encoder (`ms-marco-MiniLM-L-6-v2`) via FastEmbed
-- LLM: Gemini API (Google AI Studio key, `google-genai` SDK). Default model `gemini-3.8-flash` (Flash tier, free-tier eligible). The model name ALWAYS comes from env var `GEMINI_MODEL`; never hardcode it. `gemini-4-hydrogen` is a supported drop-in alternative but is paid-tier only on the free key, so do not default to it. Keep the thinking/reasoning level low and configurable (single config value) to control latency and token use.
+- LLM: Gemini API (Google AI Studio key, `google-genai` SDK). Default model `gemini-3.5-flash-lite` (Flash-Lite tier, free-tier eligible; chosen for first-token latency, `gemini-3.8-flash` gave 503s and timeouts). The model name ALWAYS comes from `Settings.gemini_model` (env var `GEMINI_MODEL`, default only in config.py and `.env.example`); never hardcode it elsewhere. `gemini-4-hydrogen` is a supported drop-in alternative but is paid-tier only on the free key, so do not default to it. Keep the thinking/reasoning level low and configurable (single config value: low/medium/high; minimal is not offered) to control latency and token use. SDK retries and automatic stream continuation stay off: our client retries only before the first token.
 - DB/Auth/Storage: Supabase (Postgres + pgvector HNSW cosine + FTS tsvector/GIN, Auth, private Storage bucket)
 - Parsing: PyMuPDF (PDF), python-docx (DOCX), plain text with `charset-normalizer` (TXT)
 - Streaming: SSE via FastAPI `StreamingResponse`
@@ -60,6 +60,7 @@ Max file 5 MB, max PDF 50 pages, max 10 docs/user, chunk 512 tokens, overlap 64,
 ruff check . && ruff format --check .
 pytest                         # unit only (integration is deselected by default)
 pytest -m integration          # needs Supabase test project
+pytest -m gemini               # real Gemini call, spends quota (never in CI)
 uvicorn app.main:app --reload
 
 # frontend (run from frontend/)

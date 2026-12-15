@@ -74,10 +74,14 @@ class Settings(BaseSettings):
 
     # Gemini. The model name always comes from env; never hardcoded.
     gemini_api_key: SecretStr = SecretStr("")
-    gemini_model: str = Field(min_length=1)
-    gemini_thinking_level: Literal["minimal", "low", "medium", "high"] = "low"
-    gemini_timeout_seconds: float = Field(default=30, gt=0)
-    gemini_max_retries: int = Field(default=2, ge=0)
+    # Default probed for latency (first token in ~1-4 s); override with GEMINI_MODEL.
+    gemini_model: str = Field(default="gemini-3.5-flash-lite", min_length=1)
+    # "minimal" is deliberately not offered.
+    gemini_thinking_level: Literal["low", "medium", "high"] = "low"
+    gemini_timeout_seconds: float = Field(default=20, gt=0)  # per read of the stream
+    gemini_deadline_seconds: float = Field(default=120, gt=0)  # whole answer, retries included
+    gemini_max_retries: int = Field(default=1, ge=0)  # only before the first token
+    gemini_max_output_tokens: int = Field(default=2048, gt=0)
 
     # Models
     embedding_model: str = "BAAI/bge-small-en-v1.5"
@@ -110,6 +114,8 @@ class Settings(BaseSettings):
     def _check_consistency(self) -> Self:
         if self.chunk_overlap_tokens >= self.chunk_size_tokens:
             raise ValueError("chunk_overlap_tokens must be < chunk_size_tokens")
+        if self.gemini_deadline_seconds < self.gemini_timeout_seconds:
+            raise ValueError("gemini_deadline_seconds must be >= gemini_timeout_seconds")
         self.retrieval_defaults()  # surface invalid retrieval env values at startup
         return self
 
@@ -146,4 +152,4 @@ class Settings(BaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()  # type: ignore[call-arg]  # required fields come from env
+    return Settings()
