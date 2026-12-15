@@ -55,7 +55,7 @@ Max file 5 MB. Max PDF 50 pages. Max 10 docs/user. Chunk 512 tokens, overlap 64.
 | Fusion | Custom RRF in plain Python |
 | Reranking | MiniLM cross-encoder (`ms-marco-MiniLM-L-6-v2`) via FastEmbed |
 | Orchestration | LlamaIndex for node/document objects and LLM wrapper only; retrieval logic custom |
-| LLM | Gemini Flash-tier via Gemini API (model name in env var) |
+| LLM | Gemini Flash-Lite tier via Gemini API (default `gemini-3.5-flash-lite`, model name in env var) |
 | Streaming | SSE (`StreamingResponse`) |
 | Rate limits | `slowapi` plus a usage table in Postgres |
 | Evaluation | Custom Python package, results stored in Postgres |

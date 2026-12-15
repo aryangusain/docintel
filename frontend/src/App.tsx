@@ -1,101 +1,123 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
+import { FileText, LogOut, MessageSquare } from 'lucide-react'
+import { BrowserRouter, Navigate, NavLink, Outlet, Route, Routes, useMatch } from 'react-router-dom'
+import { AuthProvider } from './auth/AuthProvider'
+import { useAuth, type AuthUser } from './auth/context'
+import { LoginPage } from './auth/LoginPage'
+import { SHELL_INSET, Wordmark } from './components/Wordmark'
+import { ChatPage } from './chat/ChatPage'
+import { ChatProvider } from './chat/ChatProvider'
+import { DocumentsPage } from './documents/DocumentsPage'
+import { LandingPage } from './landing/LandingPage'
+import { supabase } from './lib/supabase'
 
-function App() {
-  const [count, setCount] = useState(0)
-
+function Loading() {
   return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button type="button" className="counter" onClick={() => setCount((count) => count + 1)}>
-          Count is {count}
-        </button>
-      </section>
-
-      <div className="ticks"></div>
-
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg className="button-icon" role="presentation" aria-hidden="true">
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg className="button-icon" role="presentation" aria-hidden="true">
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg className="button-icon" role="presentation" aria-hidden="true">
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg className="button-icon" role="presentation" aria-hidden="true">
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
+    <p role="status" className="p-8 text-muted">
+      Loading…
+    </p>
   )
 }
 
-export default App
+const navLink = ({ isActive }: { isActive: boolean }) =>
+  `flex items-center gap-2 rounded-md px-2.5 py-1.5 font-medium ${
+    isActive ? 'bg-raised text-text' : 'text-muted hover:bg-raised hover:text-text'
+  }`
+
+// Playground and Evaluation join this list in Phase 4.
+const NAV = [
+  { to: '/documents', label: 'Documents', Icon: FileText },
+  { to: '/chat', label: 'Chat', Icon: MessageSquare },
+]
+
+function ProtectedLayout({ user }: { user: AuthUser }) {
+  const chat = useMatch('/chat') !== null
+  return (
+    <div className="relative flex h-dvh flex-col md:flex-row">
+      <header
+        className={`flex items-center gap-3 border-b border-divider bg-surface ${SHELL_INSET} md:h-full md:w-56 md:shrink-0 md:flex-col md:items-stretch md:gap-6 md:border-r md:border-b-0`}
+      >
+        <Wordmark />
+        <nav aria-label="Main" className="flex gap-1 md:flex-col">
+          {NAV.map(({ to, label, Icon }) => (
+            <NavLink key={to} to={to} className={navLink}>
+              <Icon aria-hidden="true" className="size-4" />
+              {label}
+            </NavLink>
+          ))}
+        </nav>
+        <div className="ml-auto flex min-w-0 items-center gap-2 md:mt-auto md:ml-0 md:flex-col md:items-stretch md:border-t md:border-divider md:pt-3">
+          <span
+            className="hidden truncate text-small text-muted sm:block md:px-2.5"
+            title={user.email}
+          >
+            {user.email}
+          </span>
+          <button
+            type="button"
+            className={`${navLink({ isActive: false })} cursor-pointer`}
+            onClick={() => void supabase.auth.signOut()}
+          >
+            <LogOut aria-hidden="true" className="size-4" />
+            Log out
+          </button>
+        </div>
+      </header>
+      {/* Exactly 100dvh: the page area scrolls, never the document. Every scroll container is
+          position: relative, so visually hidden (absolute) children stay inside it instead of
+          extending the document. The chat page scrolls its own conversation. */}
+      <main
+        className={
+          chat
+            ? 'relative min-h-0 min-w-0 flex-1 overflow-hidden'
+            : 'relative min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-6 sm:px-8 md:py-8'
+        }
+      >
+        <div className={chat ? 'h-full' : 'mx-auto max-w-5xl'}>
+          <ChatProvider>
+            <Outlet />
+          </ChatProvider>
+        </div>
+      </main>
+    </div>
+  )
+}
+
+function RequireAuth() {
+  const auth = useAuth()
+  if (auth.status === 'loading') return <Loading />
+  if (auth.status === 'signedOut') return <Navigate to="/login" replace />
+  // Keyed on the user id only: token refreshes and repeated SIGNED_IN events keep the same
+  // tree, while a different user gets fresh page state.
+  return <ProtectedLayout key={auth.user.id} user={auth.user} />
+}
+
+function LoginRoute() {
+  const auth = useAuth()
+  if (auth.status === 'loading') return <Loading />
+  if (auth.status === 'signedIn') return <Navigate to="/documents" replace />
+  return <LoginPage />
+}
+
+export function AppRoutes() {
+  return (
+    <Routes>
+      <Route path="/" element={<LandingPage />} />
+      <Route path="/login" element={<LoginRoute />} />
+      <Route element={<RequireAuth />}>
+        <Route path="/documents" element={<DocumentsPage />} />
+        <Route path="/chat" element={<ChatPage />} />
+      </Route>
+      <Route path="*" element={<Navigate to="/documents" replace />} />
+    </Routes>
+  )
+}
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <BrowserRouter>
+        <AppRoutes />
+      </BrowserRouter>
+    </AuthProvider>
+  )
+}

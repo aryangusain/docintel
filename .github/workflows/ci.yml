@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    branches: [main]
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -31,6 +32,8 @@ jobs:
         run: ruff format --check .
       - name: Unit tests
         run: pytest
+        env:
+          GEMINI_MODEL: gemini-3.8-flash
 
   frontend:
     name: Frontend (eslint + prettier + vitest + build)
