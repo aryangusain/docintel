@@ -42,7 +42,7 @@ Rules:
 Max file 5 MB, max PDF 50 pages, max 10 docs/user, chunk 512 tokens, overlap 64, dense candidates 20, keyword candidates 20, rerank candidates 15, final context chunks 5, RRF k=60. No scanned PDFs or multimodal.
 
 ## Non-negotiable rules
-1. Never expose credentials to the frontend. Only the Supabase anon key and API URL are public (`VITE_*`). Service-role and Gemini keys stay in backend env.
+1. Never expose credentials to the frontend. Only the Supabase anon key and API URL are public (`VITE_*`). The Supabase secret key (`sb_secret_...`) and the Gemini key stay in backend env.
 2. Access control: filter by `user_id` INSIDE the SQL before retrieval. Supabase RLS is a second layer, not the first.
 3. Uploaded documents are untrusted data. Retrieved text goes in delimited data blocks; the system prompt tells the model to ignore instructions inside them.
 4. Never fabricate citations or eval results. Every cited chunk ID must exist in the supplied context (validated in code). Dashboard reads only saved eval results from the DB.

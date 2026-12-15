@@ -6,7 +6,7 @@ from app.core.config import ConfigError, RetrievalConfig, Settings
 SECRET_ENV = {
     "SUPABASE_URL": "https://example.supabase.co",
     "SUPABASE_ANON_KEY": "anon-value",
-    "SUPABASE_SERVICE_ROLE_KEY": "service-role-value",
+    "SUPABASE_SECRET_KEY": "sb_secret_test-value",
     "SUPABASE_JWT_SECRET": "jwt-value",
     "DATABASE_URL": "postgresql://u:p@localhost:5432/db",
     "GEMINI_API_KEY": "gemini-value",
@@ -140,7 +140,7 @@ def test_secrets_not_in_repr(clean_env: pytest.MonkeyPatch) -> None:
         clean_env.setenv(key, value)
     s = make_settings()
     text = repr(s) + str(s)
-    for key in ("SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_JWT_SECRET", "DATABASE_URL"):
+    for key in ("SUPABASE_SECRET_KEY", "SUPABASE_JWT_SECRET", "DATABASE_URL"):
         assert SECRET_ENV[key] not in text
     assert SECRET_ENV["GEMINI_API_KEY"] not in text
 

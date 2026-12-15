@@ -60,7 +60,7 @@ class Settings(BaseSettings):
     # Supabase (URL and anon key are public; the rest are backend-only secrets)
     supabase_url: str = ""
     supabase_anon_key: str = ""
-    supabase_service_role_key: SecretStr = SecretStr("")
+    supabase_secret_key: SecretStr = SecretStr("")  # sb_secret_..., sent as apikey; not a JWT
     supabase_jwt_secret: SecretStr = SecretStr("")
     database_url: SecretStr = SecretStr("")
     supabase_storage_bucket: str = "documents"
@@ -126,7 +126,7 @@ class Settings(BaseSettings):
         required: dict[str, str] = {
             "supabase_url": self.supabase_url,
             "supabase_anon_key": self.supabase_anon_key,
-            "supabase_service_role_key": self.supabase_service_role_key.get_secret_value(),
+            "supabase_secret_key": self.supabase_secret_key.get_secret_value(),
             "database_url": self.database_url.get_secret_value(),
             "gemini_api_key": self.gemini_api_key.get_secret_value(),
         }
