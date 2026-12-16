@@ -186,9 +186,19 @@ def test_cut_to_rerank_candidates_then_final() -> None:
     assert len(out.chunks) == 2
 
 
+def test_candidates_are_every_dense_and_keyword_match_once() -> None:
+    out, _, _ = run(RetrievalConfig(rerank_candidates=2, final_context_chunks=1))
+    assert len(out.chunks) == 1
+    assert sorted(str(c.chunk_id) for c in out.candidates) == sorted(
+        str(c.chunk_id) for c in (A, B, C, D)
+    )
+    traced = {i.chunk_id for s in out.trace.stages for i in s.items}
+    assert traced == {c.chunk_id for c in out.candidates}
+
+
 def test_no_matches_is_empty() -> None:
     out, _, _ = run(RetrievalConfig(), SearchResult(dense=[], keyword=[]))
-    assert out.chunks == []
+    assert out.chunks == [] and out.candidates == []
     assert all(s.items == [] for s in out.trace.stages)
 
 

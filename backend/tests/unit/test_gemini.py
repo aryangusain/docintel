@@ -10,10 +10,16 @@ import httpx
 import httpx2
 import pytest
 from google.genai import errors, types
+from pydantic import BaseModel
 
 import app.generation.gemini as gemini_module
 from app.core.config import Settings
-from app.core.errors import LLMIncompleteError, LLMRateLimitedError, LLMUnavailableError
+from app.core.errors import (
+    LLMIncompleteError,
+    LLMInvalidOutputError,
+    LLMRateLimitedError,
+    LLMUnavailableError,
+)
 from app.core.llm import StreamEnd
 from app.generation.gemini import GeminiLLM
 
@@ -90,6 +96,18 @@ class FakeClient:
                 self.closed += 1
 
         return play()
+
+    async def generate_content(self, **kwargs: Any) -> Any:
+        """Non-streamed: each call plays the next script, whose first step is the result."""
+        self.calls.append(kwargs)
+        for step in self.scripts.pop(0):
+            if isinstance(step, BaseException):
+                raise step
+            if isinstance(step, float):
+                await asyncio.sleep(step)
+                continue
+            return step
+        raise AssertionError("script has no response")
 
 
 class Sleeps:
@@ -372,3 +390,156 @@ async def test_logs_have_type_and_status_but_no_message(caplog: pytest.LogCaptur
     assert "ClientError status=400" in caplog.text
     assert ECHOED_BODY not in caplog.text
     assert "the prompt" not in caplog.text
+
+
+# --- pace, daily limits and complete_json ------------------------------------------------
+
+
+def daily_limit() -> errors.ClientError:
+    body = {
+        "error": {
+            "code": 429,
+            "message": ECHOED_BODY,
+            "status": "RESOURCE_EXHAUSTED",
+            "details": [
+                {
+                    "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+                    "violations": [
+                        {"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}
+                    ],
+                }
+            ],
+        }
+    }
+    return errors.ClientError(429, body)
+
+
+class Paces:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def __call__(self) -> float:
+        self.calls += 1
+        return 0.0
+
+
+async def test_pace_is_awaited_before_every_stream_attempt() -> None:
+    pace = Paces()
+    client = FakeClient([server_error(503)], [chunk("x", STOP)])
+    llm = GeminiLLM(settings(), client=client, sleep=Sleeps(), pace=pace)
+    await collect(llm)
+    assert pace.calls == 2  # the retry is paced too
+
+
+async def test_pace_wait_does_not_eat_the_deadline() -> None:
+    async def slow_pace() -> float:
+        return 1000.0  # reported as waited: the deadline moves by as much
+
+    clock = iter([0.0, 900.0, 900.0, 900.0, 900.0, 900.0, 900.0])
+    client = FakeClient([chunk("x", STOP)])
+    llm = GeminiLLM(
+        settings(), client=client, sleep=Sleeps(), pace=slow_pace, clock=lambda: next(clock)
+    )
+    assert (await collect(llm))[-1] == StreamEnd(truncated=False)
+
+
+async def test_rate_limit_flags_a_daily_quota() -> None:
+    with pytest.raises(LLMRateLimitedError) as minute:
+        await collect(make(FakeClient([server_error(429)]))[0])
+    assert minute.value.daily is False
+    with pytest.raises(LLMRateLimitedError) as day:
+        await collect(make(FakeClient([daily_limit()]))[0])
+    assert day.value.daily is True
+
+
+class Answer(BaseModel):
+    value: int
+
+
+def json_reply(
+    text: str, finish: types.FinishReason | None = STOP, *, thought: str | None = None
+) -> types.GenerateContentResponse:
+    parts = [types.Part(text=thought, thought=True)] if thought else []
+    parts.append(types.Part(text=text))
+    return types.GenerateContentResponse(
+        candidates=[types.Candidate(content=types.Content(parts=parts), finish_reason=finish)]
+    )
+
+
+async def test_complete_json_sends_the_schema_and_parses_the_reply() -> None:
+    client = FakeClient([json_reply('{"value": 7}', thought="thinking...")])
+    llm, _ = make(client)
+    result = await llm.complete_json("sys", "prompt", Answer, max_output_tokens=8192)
+    assert result == Answer(value=7)
+    (call,) = client.calls
+    config: types.GenerateContentConfig = call["config"]
+    assert call["model"] == "flash-from-env" and call["contents"] == "prompt"
+    assert config.system_instruction == "sys"
+    assert config.response_mime_type == "application/json"
+    assert config.response_json_schema == Answer.model_json_schema()
+    assert config.max_output_tokens == 8192
+    assert config.thinking_config is not None
+    assert config.thinking_config.thinking_level == types.ThinkingLevel.LOW
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        json_reply("not json"),
+        json_reply('{"value": "x"}'),
+        json_reply('{"val', types.FinishReason.MAX_TOKENS),
+    ],
+)
+async def test_complete_json_invalid_output_raises(reply: types.GenerateContentResponse) -> None:
+    client = FakeClient([reply], [json_reply('{"value": 1}')])
+    with pytest.raises(LLMInvalidOutputError):
+        await make(client)[0].complete_json("s", "p", Answer, max_output_tokens=10)
+    assert len(client.calls) == 1  # invalid output is not retried here: the runner decides
+
+
+async def test_complete_json_blocked_is_incomplete() -> None:
+    client = FakeClient([blocked()])
+    with pytest.raises(LLMIncompleteError):
+        await make(client)[0].complete_json("s", "p", Answer, max_output_tokens=10)
+
+
+async def test_complete_json_retries_transient_errors_and_paces_each_attempt() -> None:
+    pace = Paces()
+    sleeps = Sleeps()
+    client = FakeClient([server_error(503)], [json_reply('{"value": 2}')])
+    llm = GeminiLLM(settings(), client=client, sleep=sleeps, pace=pace)
+    assert await llm.complete_json("s", "p", Answer, max_output_tokens=10) == Answer(value=2)
+    assert pace.calls == 2 and sleeps.delays == [0.5]
+
+
+async def test_complete_json_rate_limit_is_not_retried() -> None:
+    client = FakeClient([daily_limit()], [json_reply('{"value": 2}')])
+    with pytest.raises(LLMRateLimitedError) as exc:
+        await make(client)[0].complete_json("s", "p", Answer, max_output_tokens=10)
+    assert exc.value.daily and len(client.calls) == 1
+
+
+async def test_complete_json_times_out_at_the_deadline() -> None:
+    client = FakeClient([0.5], [0.5])
+    llm, _ = make(
+        client, gemini_deadline_seconds=0.2, gemini_timeout_seconds=0.1, gemini_max_retries=0
+    )
+    with pytest.raises(LLMUnavailableError):
+        await llm.complete_json("s", "p", Answer, max_output_tokens=10)
+
+
+async def test_complete_json_logs_no_output(caplog: pytest.LogCaptureFixture) -> None:
+    client = FakeClient([json_reply('{"value": "secret answer text"}')])
+    with caplog.at_level(logging.WARNING, logger="app.generation.gemini"):
+        with pytest.raises(LLMInvalidOutputError):
+            await make(client)[0].complete_json("s", "p", Answer, max_output_tokens=10)
+    assert "secret answer text" not in caplog.text
+
+
+async def test_complete_json_is_limited_by_the_deadline_not_the_read_timeout() -> None:
+    # The reply takes longer than the per-read timeout but fits in the deadline.
+    client = FakeClient([0.3, json_reply('{"value": 3}')])
+    llm, _ = make(
+        client, gemini_timeout_seconds=0.1, gemini_deadline_seconds=2, gemini_max_retries=0
+    )
+    assert await llm.complete_json("s", "p", Answer, max_output_tokens=10) == Answer(value=3)

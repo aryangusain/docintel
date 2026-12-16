@@ -1,4 +1,5 @@
-import { FileText, LogOut, MessageSquare } from 'lucide-react'
+import { ChartColumn, FileText, FlaskConical, LogOut, MessageSquare } from 'lucide-react'
+import { lazy, Suspense } from 'react'
 import { BrowserRouter, Navigate, NavLink, Outlet, Route, Routes, useMatch } from 'react-router-dom'
 import { AuthProvider } from './auth/AuthProvider'
 import { useAuth, type AuthUser } from './auth/context'
@@ -8,7 +9,13 @@ import { ChatPage } from './chat/ChatPage'
 import { ChatProvider } from './chat/ChatProvider'
 import { DocumentsPage } from './documents/DocumentsPage'
 import { LandingPage } from './landing/LandingPage'
+import { PlaygroundPage } from './playground/PlaygroundPage'
 import { supabase } from './lib/supabase'
+
+// Lazy: recharts is loaded only when the Evaluation page is opened.
+const EvaluationPage = lazy(() =>
+  import('./evaluation/EvaluationPage').then((m) => ({ default: m.EvaluationPage })),
+)
 
 function Loading() {
   return (
@@ -23,14 +30,16 @@ const navLink = ({ isActive }: { isActive: boolean }) =>
     isActive ? 'bg-raised text-text' : 'text-muted hover:bg-raised hover:text-text'
   }`
 
-// Playground and Evaluation join this list in Phase 4.
 const NAV = [
   { to: '/documents', label: 'Documents', Icon: FileText },
   { to: '/chat', label: 'Chat', Icon: MessageSquare },
+  { to: '/playground', label: 'Playground', Icon: FlaskConical },
+  { to: '/evaluation', label: 'Evaluation', Icon: ChartColumn },
 ]
 
 function ProtectedLayout({ user }: { user: AuthUser }) {
   const chat = useMatch('/chat') !== null
+  const wide = useMatch('/playground') !== null // four result columns from xl
   return (
     <div className="relative flex h-dvh flex-col md:flex-row">
       <header
@@ -72,7 +81,7 @@ function ProtectedLayout({ user }: { user: AuthUser }) {
             : 'relative min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-6 sm:px-8 md:py-8'
         }
       >
-        <div className={chat ? 'h-full' : 'mx-auto max-w-5xl'}>
+        <div className={chat ? 'h-full' : wide ? 'mx-auto max-w-[100rem]' : 'mx-auto max-w-5xl'}>
           <ChatProvider>
             <Outlet />
           </ChatProvider>
@@ -106,6 +115,15 @@ export function AppRoutes() {
       <Route element={<RequireAuth />}>
         <Route path="/documents" element={<DocumentsPage />} />
         <Route path="/chat" element={<ChatPage />} />
+        <Route path="/playground" element={<PlaygroundPage />} />
+        <Route
+          path="/evaluation"
+          element={
+            <Suspense fallback={<Loading />}>
+              <EvaluationPage />
+            </Suspense>
+          }
+        />
       </Route>
       <Route path="*" element={<Navigate to="/documents" replace />} />
     </Routes>

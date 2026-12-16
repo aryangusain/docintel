@@ -7,10 +7,12 @@ interface Props {
   selected: string[]
   onChange: (ids: string[]) => void
   onOpen: () => void
+  /** Where the menu opens: above the control (chat's bottom bar) or below it. */
+  placement?: 'above' | 'below'
 }
 
 /** "All documents" or "n selected"; a native <details> disclosure with checkboxes. */
-export function DocumentFilter({ ready, selected, onChange, onOpen }: Props) {
+export function DocumentFilter({ ready, selected, onChange, onOpen, placement = 'above' }: Props) {
   const ref = useRef<HTMLDetailsElement>(null)
   const [open, setOpen] = useState(false)
 
@@ -41,7 +43,7 @@ export function DocumentFilter({ ready, selected, onChange, onOpen }: Props) {
   return (
     <details
       ref={ref}
-      className="absolute"
+      className={placement === 'above' ? 'absolute' : 'relative'}
       onToggle={(e) => {
         const isOpen = e.currentTarget.open
         setOpen(isOpen)
@@ -53,7 +55,9 @@ export function DocumentFilter({ ready, selected, onChange, onOpen }: Props) {
         {selected.length > 0 ? `${selected.length} selected` : 'All documents'}
         <ChevronDown aria-hidden="true" className="size-3.5" />
       </summary>
-      <fieldset className="absolute bottom-full left-0 z-10 mb-2 max-h-72 w-72 overflow-y-auto rounded-md border border-control bg-raised p-2">
+      <fieldset
+        className={`absolute left-0 z-10 ${placement === 'above' ? 'bottom-full mb-2' : 'top-full mt-2'} max-h-72 w-72 overflow-y-auto rounded-md border border-control bg-raised p-2`}
+      >
         <legend className="float-left w-full px-2 pb-2 text-small text-muted">
           Search only these documents. With none selected, all ready documents are searched.
         </legend>

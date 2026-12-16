@@ -15,13 +15,17 @@ from app.api.auth import AuthenticatedUser, get_current_user
 from app.api.documents import DOCUMENTS_PATH
 from app.api.documents import router as documents_router
 from app.api.errors import register_error_handlers
+from app.api.eval_runs import router as eval_runs_router
 from app.api.limits import MULTIPART_OVERHEAD_BYTES, BodyLimit, BodySizeLimitMiddleware
+from app.api.playground import PLAYGROUND_PATH
+from app.api.playground import router as playground_router
 from app.api.query import MAX_QUERY_BODY_BYTES, QUERY_PATH
 from app.api.query import router as query_router
 from app.api.sources import router as sources_router
 from app.core.config import get_settings
 from app.core.logs import configure_logging
 from app.db.documents import PostgresDocumentRepository, create_pool
+from app.db.eval_runs import PostgresEvalRepository
 from app.embedding.fastembed import FastEmbedEmbedder
 from app.embedding.reranker import FastEmbedReranker
 from app.generation.gemini import GeminiLLM
@@ -91,6 +95,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.indexer = indexer
     app.state.retriever = HybridRetriever(embedder, repository, reranker) if repository else None
     app.state.usage_repository = repository
+    app.state.eval_repository = PostgresEvalRepository(pool, settings) if pool else None
     app.state.llm = llm
     try:
         yield
@@ -121,6 +126,8 @@ def create_app() -> FastAPI:
                 _max_upload_request_bytes, "The file exceeds the maximum upload size."
             ),
             QUERY_PATH: BodyLimit(lambda: MAX_QUERY_BODY_BYTES, "Request body is too large."),
+            # The same body as /api/query.
+            PLAYGROUND_PATH: BodyLimit(lambda: MAX_QUERY_BODY_BYTES, "Request body is too large."),
         },
     )
 
@@ -134,6 +141,8 @@ def create_app() -> FastAPI:
 
     app.include_router(documents_router)
     app.include_router(query_router)
+    app.include_router(playground_router)
+    app.include_router(eval_runs_router)
     app.include_router(sources_router)
     return app
 

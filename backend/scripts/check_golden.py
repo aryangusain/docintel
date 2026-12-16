@@ -16,14 +16,11 @@ from pathlib import Path
 import pymupdf
 
 from app.core.documents import MIME_TYPES
+from app.evaluation.mapping import check_source, normalize
 from app.ingestion.parse import ParsedDocument, parse_document
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _MIME_BY_SUFFIX = {f".{kind}": mime for kind, mime in MIME_TYPES.items()}
-
-
-def normalize(text: str) -> str:
-    return " ".join(text.split())
 
 
 def section_texts(parsed: ParsedDocument) -> list[tuple[int | None, str | None, str]]:
@@ -37,32 +34,6 @@ def raw_pdf_pages(data: bytes) -> list[str]:
     """Pages in visual reading order with ligatures expanded: a second opinion on the parser."""
     with pymupdf.open(stream=data, filetype="pdf") as doc:
         return [normalize(unicodedata.normalize("NFKC", page.get_text(sort=True))) for page in doc]
-
-
-def check_source(source: dict, sections: list[tuple[int | None, str | None, str]]) -> str | None:
-    """None if the evidence is where the source says, else the reason."""
-    evidence = normalize(source.get("evidence", ""))
-    if not evidence:
-        return "empty evidence"
-    page, heading = source.get("page"), source.get("section")
-    if page is None and heading is None:
-        return "neither page nor section given"
-    stated = [
-        text
-        for p, h, text in sections
-        if (page is None or p == page) and (heading is None or h == heading)
-    ]
-    if not stated:
-        return f"no parsed {'page' if page is not None else 'section'} {page or heading!r}"
-    if any(evidence in text for text in stated):
-        return None
-    elsewhere = [p if p is not None else h for p, h, text in sections if evidence in text]
-    if elsewhere:
-        return f"evidence found at {elsewhere}, not at {page or heading!r}"
-    # Evidence crossing a page or section boundary.
-    if evidence in normalize(" ".join(text for _, _, text in sections)):
-        return "evidence spans a page/section boundary"
-    return "evidence not found in the document"
 
 
 def main() -> int:

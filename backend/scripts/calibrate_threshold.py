@@ -23,6 +23,7 @@ from app.core.retrieval import RetrievalFilters, RetrievalTrace
 from app.db.documents import PostgresDocumentRepository, create_pool
 from app.embedding.fastembed import FastEmbedEmbedder
 from app.embedding.reranker import FastEmbedReranker
+from app.evaluation.metrics import percentile
 from app.retrieval.hybrid import HybridRetriever
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -47,13 +48,6 @@ def overlap(a: list[float], b: list[float]) -> tuple[float, float] | None:
 OFF_TOPIC_PERCENTILE = 80
 ROUND_TO = 0.5
 ANSWERABLE_MARGIN = 1.0
-
-
-def percentile(values: list[float], pct: int) -> float:
-    """Linear interpolation between closest ranks (statistics.quantiles, inclusive)."""
-    if len(values) == 1:
-        return values[0]
-    return statistics.quantiles(values, n=100, method="inclusive")[pct - 1]
 
 
 def recommend(answerable: list[float], off_topic: list[float]) -> float:
