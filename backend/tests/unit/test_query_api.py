@@ -21,7 +21,12 @@ from app.core.errors import (
     RepositoryUnavailableError,
 )
 from app.core.llm import StreamEnd
-from app.core.retrieval import RetrievedChunk
+from app.core.retrieval import (
+    RetrievalFilters,
+    RetrievalResult,
+    RetrievalTrace,
+    RetrievedChunk,
+)
 from app.generation.answer import INTERNAL_ERROR_MESSAGE, NO_CONTEXT_ANSWER
 
 USER_A = uuid.uuid4()
@@ -39,23 +44,24 @@ def row(text: str = DOC_TEXT, filename: str = "manual.pdf", page: int | None = 4
         char_start=120,
         char_end=120 + len(text),
         text=text,
-        distance=0.2,
+        token_count=10,
     )
 
 
 class FakeRetriever:
     def __init__(self) -> None:
         self.rows: list[RetrievedChunk] = [row()]
-        self.calls: list[tuple[UUID, str, RetrievalConfig, list[UUID] | None]] = []
+        self.calls: list[tuple[UUID, str, RetrievalConfig, RetrievalFilters]] = []
         self.fail = False
 
     def retrieve(
-        self, user_id: UUID, question: str, config: RetrievalConfig, document_ids: list[UUID] | None
-    ) -> list[RetrievedChunk]:
-        self.calls.append((user_id, question, config, document_ids))
+        self, user_id: UUID, question: str, config: RetrievalConfig, filters: RetrievalFilters
+    ) -> RetrievalResult:
+        self.calls.append((user_id, question, config, filters))
         if self.fail:
             raise RepositoryUnavailableError("QueryCanceled")
-        return self.rows
+        trace = RetrievalTrace(embed_ms=1.5, search_ms=2.5, total_ms=4.25, stages=[])
+        return RetrievalResult(chunks=self.rows, trace=trace)
 
 
 class FakeUsage:
@@ -157,6 +163,8 @@ def test_without_token_is_401_and_nothing_runs(env: Env, monkeypatch: pytest.Mon
         {"question": QUESTION, "document_ids": []},
         {"question": QUESTION, "document_ids": ["not-a-uuid"]},
         {"question": QUESTION, "document_ids": [str(uuid.uuid4()) for _ in range(101)]},
+        {"question": "pump\x00error"},  # Postgres text cannot hold NUL
+        {"question": "\x00"},
         {},
     ],
 )
@@ -164,7 +172,7 @@ def test_invalid_body_is_422_and_uses_no_quota(
     client: TestClient, env: Env, body: dict[str, Any]
 ) -> None:
     assert client.post("/api/query", json=body).status_code == 422
-    assert env.usage.calls == []
+    assert env.usage.calls == [] and env.retriever.calls == []
 
 
 def test_question_is_stripped_and_1000_chars_allowed(client: TestClient, env: Env) -> None:
@@ -186,8 +194,12 @@ def test_unconfigured_backends_are_503(env: Env, monkeypatch: pytest.MonkeyPatch
 def test_retrieval_uses_the_token_user_and_config(client: TestClient, env: Env) -> None:
     doc_id = uuid.uuid4()
     events(ask(client, document_ids=[str(doc_id)]))
-    ((user_id, question, config, document_ids),) = env.retriever.calls
-    assert (user_id, question, document_ids) == (USER_A, QUESTION, [doc_id])
+    ((user_id, question, config, filters),) = env.retriever.calls
+    assert (user_id, question, filters) == (
+        USER_A,
+        QUESTION,
+        RetrievalFilters(document_ids=[doc_id]),
+    )
     assert config == env.settings.retrieval_defaults()
     assert env.usage.calls == [(USER_A, 7)]
 
@@ -206,6 +218,13 @@ def test_retrieval_failure_is_503_without_llm(client: TestClient, env: Env) -> N
     assert resp.status_code == 503
     assert "QueryCanceled" not in resp.text
     assert env.llm.prompts == []
+
+
+def test_trace_is_never_sent_to_the_client(client: TestClient, env: Env) -> None:
+    resp = ask(client)
+    events(resp)
+    for field in ("trace", "embed_ms", "search_ms", "stages"):
+        assert field not in resp.text
 
 
 def test_no_chunks_answers_without_the_llm(client: TestClient, env: Env) -> None:
@@ -385,7 +404,7 @@ def test_largest_valid_request_fits_the_body_limit(client: TestClient, env: Env)
     resp = client.post("/api/query", content=content, headers={"Content-Type": "application/json"})
     events(resp)  # 200 and a valid stream: neither the size limit nor validation refused it
     assert env.retriever.calls[0][1] == "\U0001f600" * 1000
-    assert len(env.retriever.calls[0][3] or []) == 100
+    assert len(env.retriever.calls[0][3].document_ids or []) == 100
 
 
 # --- validation errors never echo the input ------------------------------------------------

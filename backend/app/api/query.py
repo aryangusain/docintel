@@ -21,13 +21,13 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from app.api.auth import AuthenticatedUser, get_current_user
 from app.core.config import Settings, get_settings
 from app.core.errors import QuotaExceededError, RepositoryUnavailableError
 from app.core.llm import LLM
-from app.core.retrieval import Retriever
+from app.core.retrieval import RetrievalFilters, Retriever
 from app.core.usage import UsageRepository
 from app.generation.answer import AnswerEvent, answer_events
 
@@ -48,6 +48,14 @@ class QueryRequest(BaseModel):
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_QUESTION_CHARS)
     ]
     document_ids: list[UUID] | None = Field(default=None, min_length=1, max_length=MAX_DOCUMENT_IDS)
+
+    @field_validator("question")
+    @classmethod
+    def _no_nul(cls, question: str) -> str:
+        # Postgres text cannot hold NUL, and the question is an SQL parameter of keyword search.
+        if "\x00" in question:
+            raise ValueError("question must not contain NUL characters")
+        return question
 
 
 def get_retriever(request: Request) -> Retriever:
@@ -87,13 +95,14 @@ async def query(
     if not allowed:
         raise QuotaExceededError()
     start = time.perf_counter()
-    chunks = await asyncio.to_thread(
+    result = await asyncio.to_thread(
         retriever.retrieve,
         user.user_id,  # always from the token, never from the request
         body.question,
         settings.retrieval_defaults(),
-        body.document_ids,
+        RetrievalFilters(document_ids=body.document_ids),
     )
+    chunks = result.chunks  # the trace stays server-side
     retrieval_ms = (time.perf_counter() - start) * 1000
     return StreamingResponse(
         _sse(

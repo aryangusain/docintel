@@ -22,7 +22,7 @@ from app.core.llm import LLM, StreamEnd
 from app.db.documents import PostgresDocumentRepository
 from app.embedding.fastembed import FastEmbedEmbedder
 from app.generation.gemini import GeminiLLM
-from app.retrieval.dense import DenseRetriever
+from app.retrieval.hybrid import HybridRetriever
 
 pytestmark = pytest.mark.integration
 
@@ -51,7 +51,7 @@ def ask(
     app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(
         user_id=user_id, email=None
     )
-    app.dependency_overrides[get_retriever] = lambda: DenseRetriever(embedder, repo)
+    app.dependency_overrides[get_retriever] = lambda: HybridRetriever(embedder, repo)
     app.dependency_overrides[get_usage_repository] = lambda: repo
     app.dependency_overrides[get_llm] = lambda: llm
     resp = TestClient(app).post(

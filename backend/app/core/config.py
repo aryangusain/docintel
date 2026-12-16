@@ -27,17 +27,29 @@ class RetrievalConfig(BaseModel):
     rrf_k: int = Field(default=60, gt=0)
     # Cross-encoder logits can be negative, so this is intentionally unbounded.
     abstain_score_threshold: float = 0.0
+    # Stage switches, so Phase 4 can compare dense, +keyword, +RRF. Keyword without RRF merges
+    # the two lists by interleaving ranks (dense 1, keyword 1, dense 2, ...).
+    use_keyword: bool = True
+    use_rrf: bool = True
 
     @model_validator(mode="after")
     def _check_stage_sizes(self) -> Self:
+        if self.use_rrf and not self.use_keyword:
+            raise ValueError("use_rrf requires use_keyword")
+        pool = self.dense_candidates + (self.keyword_candidates if self.use_keyword else 0)
         if self.final_context_chunks > self.rerank_candidates:
             raise ValueError("final_context_chunks must be <= rerank_candidates")
-        if self.rerank_candidates > self.dense_candidates + self.keyword_candidates:
-            raise ValueError("rerank_candidates must be <= dense_candidates + keyword_candidates")
+        if self.rerank_candidates > pool:
+            raise ValueError(
+                "rerank_candidates must be <= dense_candidates (+ keyword_candidates with keyword)"
+            )
         return self
 
     def with_overrides(self, **overrides: Any) -> Self:
-        """Return a new, fully validated config with the given fields replaced."""
+        """Return a new, fully validated config with the given fields replaced.
+
+        model_validate, not model_copy(update=...): the copy would skip bounds and the rules above.
+        """
         return self.model_validate({**self.model_dump(), **overrides})
 
 

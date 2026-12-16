@@ -22,7 +22,7 @@ from app.embedding.fastembed import FastEmbedEmbedder
 from app.generation.gemini import GeminiLLM
 from app.ingestion.pipeline import IndexingWorker, index_document, recover_interrupted
 from app.ingestion.validate import MIB
-from app.retrieval.dense import DenseRetriever
+from app.retrieval.hybrid import HybridRetriever
 from app.storage.supabase import create_storage
 
 WORKER_STOP_TIMEOUT_SECONDS = 5
@@ -64,7 +64,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.document_repository = repository
     app.state.file_storage = storage
     app.state.indexer = indexer
-    app.state.retriever = DenseRetriever(embedder, repository) if repository else None
+    app.state.retriever = HybridRetriever(embedder, repository) if repository else None
     app.state.usage_repository = repository
     app.state.llm = llm
     try:

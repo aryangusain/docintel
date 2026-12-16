@@ -12,7 +12,7 @@ from uuid import UUID
 
 import psycopg
 from psycopg.errors import UniqueViolation
-from psycopg.rows import class_row
+from psycopg.rows import class_row, dict_row
 from psycopg_pool import ConnectionPool
 
 from app.core.config import Settings
@@ -22,7 +22,7 @@ from app.core.errors import (
     DuplicateDocumentError,
     RepositoryUnavailableError,
 )
-from app.core.retrieval import RetrievedChunk
+from app.core.retrieval import RetrievalFilters, RetrievedChunk, ScoredChunk, SearchResult
 from app.core.retry import call_with_retries
 
 # OperationalError covers connection loss, QueryCanceled (statement_timeout) and
@@ -64,22 +64,63 @@ insert into public.chunks
 values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::extensions.vector)
 """
 
-# Iterative scan: with the user/status filter applied after the HNSW scan, a plain scan can
-# return fewer than ``limit`` rows. strict_order keeps the results sorted by distance.
-ITERATIVE_SCAN = "select set_config('hnsw.iterative_scan', 'strict_order', true)"
+# Both GUCs in one round trip, transaction-local (is_local=true): startup options may not survive
+# the pooler. Iterative scan: with the user/status filter applied after the HNSW scan, a plain
+# scan can return fewer than ``limit`` rows; strict_order keeps the results sorted by distance.
+_SETTINGS = "select set_config('statement_timeout', %s, true)"
+_SETTINGS_WITH_SCAN = _SETTINGS + ", set_config('hnsw.iterative_scan', 'strict_order', true)"
 
-# Operator and cast are schema-qualified: extensions may not be on the pooler's search_path.
-DENSE_SEARCH = """
-select c.id as chunk_id, c.document_id, d.filename, c.page_number, c.section,
-       c.char_start, c.char_end, c.text,
-       c.embedding operator(extensions.<=>) %(embedding)s::extensions.vector as distance
-from public.chunks c
-join public.documents d on d.id = c.document_id and d.user_id = c.user_id
-where c.user_id = %(user_id)s
-  and d.status = 'ready'
-  and (%(document_ids)s::uuid[] is null or c.document_id = any(%(document_ids)s::uuid[]))
-order by distance
-limit %(limit)s
+# Dense and keyword search in ONE statement. Raw string: the backslashes must reach Postgres.
+#
+# Keyword: ANY question term, not all (websearch_to_tsquery ANDs them, so full questions match
+# nothing). The OR query is built from the question's own lexemes, each quoted (quotes and
+# backslashes doubled) and cast with ::tsquery, which does not normalize again; to_tsquery would
+# stem the stems. Same 'english' config as chunks.tsv in 001_init.sql. No lexemes (empty,
+# stopwords, emoji, operators only) means no keyword rows. Ranked by distinct question lexemes
+# matched first: ts_rank_cd alone lets a chunk repeating one common word beat the exact code.
+#
+# Dense: no tiebreak column, which would stop the HNSW index from serving the sort. Operator and
+# cast are schema-qualified: extensions may not be on the pooler's search_path.
+#
+# UNION ALL keeps neither half's order: the caller sorts each list with the same keys.
+HYBRID_SEARCH = r"""
+with q as (
+  select coalesce(array_agg(t.lexeme), '{}'::text[]) as lexemes,
+         string_agg('''' || replace(replace(t.lexeme, '\', '\\'), '''', '''''') || '''', ' | ')
+           ::tsquery as query
+  from unnest(to_tsvector('english'::regconfig, %(question)s::text)) as t
+)
+(
+  select 'dense'::text as source, c.id as chunk_id, c.document_id, d.filename, c.page_number,
+         c.section, c.char_start, c.char_end, c.text, c.token_count,
+         c.embedding operator(extensions.<=>) %(embedding)s::extensions.vector as score,
+         null::integer as matched_terms
+  from public.chunks c
+  join public.documents d on d.id = c.document_id and d.user_id = c.user_id
+  where c.user_id = %(user_id)s
+    and d.status = 'ready'
+    and (%(document_ids)s::uuid[] is null or c.document_id = any(%(document_ids)s::uuid[]))
+  order by score
+  limit %(dense_limit)s
+)
+union all
+(
+  select 'keyword'::text as source, c.id as chunk_id, c.document_id, d.filename, c.page_number,
+         c.section, c.char_start, c.char_end, c.text, c.token_count,
+         ts_rank_cd(c.tsv, q.query)::float8 as score,
+         (select count(*) from unnest(q.lexemes) l where l = any(tsvector_to_array(c.tsv)))::integer
+           as matched_terms
+  from q
+  cross join public.chunks c
+  join public.documents d on d.id = c.document_id and d.user_id = c.user_id
+  where cardinality(q.lexemes) > 0
+    and c.tsv @@ q.query
+    and c.user_id = %(user_id)s
+    and d.status = 'ready'
+    and (%(document_ids)s::uuid[] is null or c.document_id = any(%(document_ids)s::uuid[]))
+  order by matched_terms desc, score desc, chunk_id
+  limit %(keyword_limit)s
+)
 """
 
 # One statement: the conflict branch only increments below the limit, so concurrent requests
@@ -127,11 +168,12 @@ class PostgresDocumentRepository:
         self._retries = settings.external_max_retries
 
     @contextmanager
-    def _transaction(self, timeout_ms: str | None = None) -> Iterator[psycopg.Connection]:
+    def _transaction(
+        self, timeout_ms: str | None = None, *, iterative_scan: bool = False
+    ) -> Iterator[psycopg.Connection]:
         with self._pool.connection() as conn, conn.transaction():
-            # Per-transaction (is_local=true): startup options may not survive the pooler.
             conn.execute(
-                "select set_config('statement_timeout', %s, true)",
+                _SETTINGS_WITH_SCAN if iterative_scan else _SETTINGS,
                 (timeout_ms or self._timeout_ms,),
             )
             yield conn
@@ -303,25 +345,33 @@ class PostgresDocumentRepository:
 
         return self._with_retries(run)
 
-    def dense_search(
+    def search(
         self,
         user_id: UUID,
         embedding: list[float],
-        limit: int,
-        document_ids: list[UUID] | None,
-    ) -> list[RetrievedChunk]:
-        params = {
-            "embedding": vector_literal(embedding),
-            "user_id": user_id,  # always the token's user (rule 2)
-            "document_ids": document_ids,
-            "limit": limit,
-        }
+        question: str,
+        filters: RetrievalFilters,
+        dense_limit: int,
+        keyword_limit: int,
+    ) -> SearchResult:
+        params = search_params(user_id, embedding, question, filters, dense_limit, keyword_limit)
 
-        def run() -> list[RetrievedChunk]:
-            with self._transaction() as conn:  # sets statement_timeout
-                conn.execute(ITERATIVE_SCAN)
-                cur = conn.cursor(row_factory=class_row(RetrievedChunk))
-                return cur.execute(DENSE_SEARCH, params).fetchall()
+        # Round trips: BEGIN, both settings, this one statement, COMMIT.
+        def run() -> SearchResult:
+            with self._transaction(iterative_scan=True) as conn:
+                cur = conn.cursor(row_factory=dict_row)
+                rows = cur.execute(HYBRID_SEARCH, params).fetchall()
+            dense: list[ScoredChunk] = []
+            keyword: list[ScoredChunk] = []
+            for row in rows:
+                source = row.pop("source")
+                scored = ScoredChunk(
+                    chunk=RetrievedChunk.model_validate(row),
+                    score=row["score"],
+                    matched_terms=row["matched_terms"],
+                )
+                (dense if source == "dense" else keyword).append(scored)
+            return SearchResult(dense=dense, keyword=keyword)
 
         return self._with_retries(run)
 
@@ -340,6 +390,27 @@ class PostgresDocumentRepository:
             return call_with_retries(fn, retries=self._retries, retry_on=_UNAVAILABLE)
         except _UNAVAILABLE as exc:
             raise RepositoryUnavailableError(f"query failed: {type(exc).__name__}") from exc
+
+
+def search_params(
+    user_id: UUID,
+    embedding: list[float],
+    question: str,
+    filters: RetrievalFilters,
+    dense_limit: int,
+    keyword_limit: int,
+) -> dict[str, object]:
+    """Bound parameters of HYBRID_SEARCH. The question is never put into the SQL text."""
+    if dense_limit < 1 or keyword_limit < 0:
+        raise ValueError("dense_limit must be >= 1 and keyword_limit >= 0")
+    return {
+        "question": question,
+        "embedding": vector_literal(embedding),
+        "user_id": user_id,  # always the token's user (rule 2)
+        "document_ids": filters.document_ids,
+        "dense_limit": dense_limit,
+        "keyword_limit": keyword_limit,
+    }
 
 
 def vector_literal(values: Sequence[float]) -> str:

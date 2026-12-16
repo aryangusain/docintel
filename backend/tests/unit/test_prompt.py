@@ -15,7 +15,7 @@ def chunk(text: str, filename: str = "a.pdf", page: int | None = 2, section: str
         char_start=0,
         char_end=len(text),
         text=text,
-        distance=0.1,
+        token_count=10,
     )
 
 
