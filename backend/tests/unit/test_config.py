@@ -35,7 +35,7 @@ def test_retrieval_defaults_match_spec() -> None:
     assert cfg.rerank_candidates == 15
     assert cfg.final_context_chunks == 5
     assert cfg.rrf_k == 60
-    assert cfg.abstain_score_threshold == 0.0
+    assert cfg.abstain_score_threshold == -8.5  # measured, see core/config.py
 
 
 def test_retrieval_config_is_frozen() -> None:

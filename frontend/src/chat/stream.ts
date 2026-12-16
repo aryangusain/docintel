@@ -67,7 +67,11 @@ export async function streamAnswer(
         update(() => ({
           status: 'done',
           citations: citations.filter(isCitation),
-          noContext: payload?.no_context === true,
+          abstain:
+            payload?.abstain === 'no_match' || payload?.abstain === 'insufficient'
+              ? payload.abstain
+              : null,
+          unsupported: payload?.unsupported === true,
           truncated: payload?.truncated === true,
         }))
         return

@@ -109,6 +109,16 @@ class RetrievalTrace(BaseModel):
     total_ms: float
     stages: list[StageTrace]
 
+    def top_rerank_score(self) -> float | None:
+        """The best cross-encoder logit, or None if reranking was skipped, failed or had no input.
+
+        Abstention layer 1 compares it with ``abstain_score_threshold``; None skips that layer.
+        """
+        stage = next((s for s in self.stages if s.stage == "rerank"), None)
+        if stage is None or stage.status != "ok" or not stage.items:
+            return None
+        return stage.items[0].score
+
 
 class RetrievalResult(BaseModel):
     model_config = ConfigDict(frozen=True)

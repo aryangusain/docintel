@@ -30,11 +30,8 @@ GROUPS = ("answerable", "off_topic", "on_topic_unanswered")
 
 
 def top_score(trace: RetrievalTrace) -> float | None:
-    """The best reranker logit, or None when reranking was skipped, failed or had no input."""
-    stage = next((s for s in trace.stages if s.stage == "rerank"), None)
-    if stage is None or stage.status != "ok" or not stage.items:
-        return None
-    return stage.items[0].score
+    """The same top logit that abstention layer 1 compares with the threshold."""
+    return trace.top_rerank_score()
 
 
 def stats(scores: list[float]) -> tuple[float, float, float]:

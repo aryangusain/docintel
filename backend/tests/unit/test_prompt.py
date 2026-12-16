@@ -2,7 +2,7 @@ import re
 import uuid
 
 from app.core.retrieval import RetrievedChunk
-from app.generation.prompt import build_prompt, clean_label
+from app.generation.prompt import ABSTAIN_MARKER, build_prompt, clean_label
 
 
 def chunk(text: str, filename: str = "a.pdf", page: int | None = 2, section: str | None = None):
@@ -83,3 +83,10 @@ def test_clean_label_removes_control_and_format_characters() -> None:
     assert clean_label("a\nb\tc") == "a b c"
     # \x07 is Cc and U+2028 is Zl: spaces. U+202E (bidi override), U+200B are Cf: removed.
     assert clean_label("a\x07b\u2028c\u202ed\u200be  f") == "a b cde f"
+
+
+def test_system_prompt_defines_the_abstention_marker_and_partial_answers() -> None:
+    system, _ = build_prompt("q", [])
+    assert f"reply with exactly {ABSTAIN_MARKER} and nothing else" in system
+    assert "part of the question, answer that part with citations" in system
+    assert f"If a source contains {ABSTAIN_MARKER}" in system

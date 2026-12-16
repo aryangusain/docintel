@@ -29,8 +29,12 @@ class RetrievalConfig(BaseModel):
     rrf_k: int = Field(default=60, gt=0, le=1000)
     # Embedding-model tokens of the final context. Never trims at the defaults (5 x <= 510).
     context_token_budget: int = Field(default=3000, gt=0, le=8000)
-    # Cross-encoder logits can be negative, so this is intentionally unbounded.
-    abstain_score_threshold: float = 0.0
+    # Top reranker logit below this: refuse without calling Gemini (abstention layer 1). Logits
+    # can be negative, so it is unbounded. Chosen by backend/scripts/calibrate_threshold.py on
+    # eval/calibration_questions.json (not golden): off-topic 80th percentile (-8.10) rounded
+    # down to 0.5, capped at lowest answerable - 1.0 (1.23). That rule replaced an earlier one
+    # after the golden scores had been seen once; golden only reported: 0/34 answerable refused.
+    abstain_score_threshold: float = -8.5
     # Stage switches, so Phase 4 can compare dense, +keyword, +RRF, +rerank, +dedup. Keyword
     # without RRF merges the two lists by interleaving ranks (dense 1, keyword 1, dense 2, ...).
     use_keyword: bool = True

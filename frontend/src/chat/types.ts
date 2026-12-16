@@ -17,7 +17,10 @@ export interface QA {
   text: string
   status: AnswerStatus
   citations: Citation[]
-  noContext: boolean
+  /** Why the answer was refused: nothing relevant found, or the sources lack the answer. */
+  abstain: 'no_match' | 'insufficient' | null
+  /** Finished without one valid citation: shown with a warning. */
+  unsupported: boolean
   truncated: boolean
   error: string | null
 }

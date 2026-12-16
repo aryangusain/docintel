@@ -145,7 +145,7 @@ describe('chat', () => {
     ).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Source 1/ })).not.toBeInTheDocument()
 
-    await send('done', { citations: [c1], no_context: false, truncated: false })
+    await send('done', { citations: [c1], abstain: null, unsupported: false, truncated: false })
     const cite = await screen.findByRole('button', { name: 'Source 1: manual.pdf, page 4' })
     expect(cite).toHaveTextContent('[1]') // the brackets are part of the button
     expect(screen.getByText(/\[9\]\./)).toBeInTheDocument() // the invalid number stays text
@@ -154,30 +154,37 @@ describe('chat', () => {
     expect(screen.getByRole('button', { name: 'Ask' })).toBeInTheDocument()
   })
 
-  it('says "No sources cited" when an answer cites nothing', async () => {
+  it('warns when an answer is unsupported by any source', async () => {
     renderChat()
     await ask()
     await send('token', { text: 'An answer.' })
-    await send('done', { citations: [], no_context: false, truncated: false })
-    expect(await screen.findByText('No sources cited')).toBeInTheDocument()
+    await send('done', { citations: [], abstain: null, unsupported: true, truncated: false })
+    expect(await screen.findByText(/No source supports this answer/)).toBeInTheDocument()
+    expect(screen.queryByRole('list', { name: 'Sources' })).not.toBeInTheDocument()
   })
 
-  it('shows a no-context answer as a notice without a sources line', async () => {
-    renderChat()
-    await ask()
-    await send('token', { text: 'I could not find this in your documents.' })
-    await send('done', { citations: [], no_context: true, truncated: false })
-    expect(await screen.findByText('I could not find this in your documents.')).toBeVisible()
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Ask' })).toBeInTheDocument())
-    expect(screen.queryByText('No sources cited')).not.toBeInTheDocument()
-  })
+  it.each(['no_match', 'insufficient'])(
+    'shows a %s abstention as a notice without sources or warning',
+    async (abstain) => {
+      renderChat()
+      await ask()
+      await send('token', { text: 'I could not find this in your documents.' })
+      await send('done', { citations: [], abstain, unsupported: false, truncated: false })
+      const notice = await screen.findByText('I could not find this in your documents.')
+      expect(notice).toBeVisible()
+      expect(notice).toHaveClass('border-control') // the muted notice box, not an answer
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Ask' })).toBeInTheDocument())
+      expect(screen.queryByText(/No source supports/)).not.toBeInTheDocument()
+    },
+  )
 
   it('marks a truncated answer', async () => {
     renderChat()
     await ask()
     await send('token', { text: 'Partial' })
-    await send('done', { citations: [], no_context: false, truncated: true })
+    await send('done', { citations: [], abstain: null, unsupported: true, truncated: true })
     expect(await screen.findByText('Answer cut short.')).toBeInTheDocument()
+    expect(screen.getByText(/No source supports this answer/)).toBeInTheDocument()
   })
 
   it.each(['rate_limited', 'unavailable', 'incomplete', 'internal', 'something_new'])(
@@ -237,7 +244,7 @@ describe('chat', () => {
     renderChat()
     await ask()
     await send('token', { text: 'Covered [1].' })
-    await send('done', { citations: [c1], no_context: false, truncated: false })
+    await send('done', { citations: [c1], abstain: null, unsupported: false, truncated: false })
     const cite = await screen.findByRole('button', { name: 'Source 1: manual.pdf, page 4' })
     fireEvent.click(cite)
     const text = screen.getByRole('region', { name: 'Text of source 1' })
@@ -254,7 +261,7 @@ describe('chat', () => {
     renderChat()
     await ask()
     await send('token', { text: 'Covered [1].' })
-    await send('done', { citations: [c1], no_context: false, truncated: false })
+    await send('done', { citations: [c1], abstain: null, unsupported: false, truncated: false })
     fireEvent.click(await screen.findByRole('button', { name: '[1] manual.pdf, page 4' }))
     const text = screen.getByRole('region', { name: 'Text of source 1' })
     expect(text.closest('aside')).not.toBeNull()
@@ -269,7 +276,8 @@ describe('chat', () => {
     await send('token', { text: evil })
     await send('done', {
       citations: [{ ...c1, snippet: evil, filename: '<script>x</script>.pdf' }],
-      no_context: false,
+      abstain: null,
+      unsupported: false,
       truncated: false,
     })
     fireEvent.click(await screen.findByRole('button', { name: /^Source 1/ }))
@@ -315,13 +323,13 @@ describe('chat', () => {
     renderChat()
     await ask()
     await send('token', { text: 'First [1].' })
-    await send('done', { citations: [c1], no_context: false, truncated: false })
+    await send('done', { citations: [c1], abstain: null, unsupported: false, truncated: false })
     await waitFor(() => expect(screen.getByRole('button', { name: 'Ask' })).toBeInTheDocument())
     queryBodies = []
     stream = null
     await ask('Second question?')
     await send('token', { text: 'Second [1].' })
-    await send('done', { citations: [c1], no_context: false, truncated: false })
+    await send('done', { citations: [c1], abstain: null, unsupported: false, truncated: false })
 
     const [first, second] = await screen.findAllByRole('button', {
       name: 'Source 1: manual.pdf, page 4',
@@ -347,7 +355,7 @@ describe('chat', () => {
     renderChat()
     await ask()
     await send('token', { text: 'Covered [1].' })
-    await send('done', { citations: [c1], no_context: false, truncated: false })
+    await send('done', { citations: [c1], abstain: null, unsupported: false, truncated: false })
     const cite = await screen.findByRole('button', { name: 'Source 1: manual.pdf, page 4' })
     fireEvent.click(cite)
     screen.getByRole('button', { name: 'Close source' }).focus()
@@ -366,7 +374,7 @@ describe('chat', () => {
       section: 'Warranty',
       snippet: 'Warranty\nThe pump is covered for 24 months.\nReturns need a receipt.',
     }
-    await send('done', { citations: [docx], no_context: false, truncated: false })
+    await send('done', { citations: [docx], abstain: null, unsupported: false, truncated: false })
     fireEvent.click(await screen.findByRole('button', { name: 'Source 1: manual.pdf, Warranty' }))
     const panel = screen.getByRole('region', { name: 'Text of source 1' })
     expect(
@@ -383,7 +391,7 @@ describe('chat', () => {
     renderChat()
     await ask()
     await send('token', { text: 'The **pump [1]** is covered.\n\n- Parts [1]\n- Labour' })
-    await send('done', { citations: [c1], no_context: false, truncated: false })
+    await send('done', { citations: [c1], abstain: null, unsupported: false, truncated: false })
     const bold = await screen.findByText(/pump/, { selector: 'strong' })
     expect(within(bold).getByRole('button', { name: /^Source 1/ })).toBeInTheDocument()
     const items = screen
@@ -403,7 +411,7 @@ describe('chat', () => {
 
     await ask()
     expect(queryBodies[0]).toEqual({ question: 'How long is the warranty?', document_ids: ['d2'] })
-    await send('done', { citations: [], no_context: false, truncated: false })
+    await send('done', { citations: [], abstain: null, unsupported: false, truncated: false })
 
     docs = [readyDoc('d1', 'manual.pdf'), readyDoc('d2', 'notes.txt', 'indexing')]
     const details = summary.closest('details')!
