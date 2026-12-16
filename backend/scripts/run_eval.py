@@ -1,14 +1,19 @@
-"""Run the retrieval evaluation and save one run. Retrieval only, no Gemini.
+"""Run an evaluation and save one run: retrieval ablations (no Gemini) or answers (Gemini).
 
-Composition root like app/main.py: wires the real parser, retriever and DB into app.evaluation.
-Stops at the first failing step. Validation, account and mapping errors save nothing; a failure
-once retrieval has started saves a failed run without metrics.
+Composition root like app/main.py: wires the real parser, retriever, LLM and DB into
+app.evaluation. Stops at the first failing step. Validation, account and mapping errors save
+nothing; a failure once retrieval has started saves a failed run without metrics; a rate-limit
+abort saves nothing (rerun to resume from eval/.cache/).
 
     python -m scripts.run_eval retrieval --user-id <uuid> --corpus ../eval/sample_corpus \
         --environment local [--check-only]
+    python -m scripts.run_eval answer --user-id <uuid> --corpus ../eval/sample_corpus \
+        --environment local [--rpm 10] [--yes]
 """
 
 import argparse
+import asyncio
+import hashlib
 import json
 import os
 import shutil
@@ -17,25 +22,47 @@ import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
-from uuid import UUID
+from typing import Any
+from uuid import UUID, uuid4
 
 from app.core.config import RetrievalConfig, Settings, get_settings
-from app.core.documents import MIME_TYPES
-from app.core.evaluation import NewEvalRun
-from app.core.retrieval import RetrievalFilters, RetrievalResult
+from app.core.documents import MIME_TYPES, DocumentRecord, NewChunk
+from app.core.evaluation import CorpusDocument, NewEvalRun
+from app.core.retrieval import RetrievalFilters, RetrievalResult, RetrievedChunk
 from app.db.documents import PostgresDocumentRepository, create_pool
 from app.db.eval_runs import PostgresEvalRepository
 from app.embedding.fastembed import FastEmbedEmbedder
 from app.embedding.reranker import RETRY_SECONDS, FastEmbedReranker
+from app.evaluation.answer_eval import (
+    AnswerSetup,
+    Question,
+    RateLimitAbort,
+    plan_calls,
+    run_answers,
+)
+from app.evaluation.cache import PLACEHOLDER_NONCE, Cache
 from app.evaluation.golden import Golden, GoldenValidationError, load_golden
+from app.evaluation.judge import JUDGE_MAX_OUTPUT_TOKENS, build_judge_prompt
 from app.evaluation.mapping import (
     CorpusMismatchError,
     CorpusSection,
     CorpusText,
     map_evidence,
 )
-from app.evaluation.retrieval_eval import ABLATIONS, K_VALUES, run_ablations, warm_up
+from app.evaluation.retrieval_eval import (
+    ABLATIONS,
+    K_VALUES,
+    retrieve_checked,
+    run_ablations,
+    warm_up,
+)
+from app.evaluation.throttle import RateLimitTap, Throttle
+from app.generation.answer import PIPELINE_VERSION, answer_events
+from app.generation.gemini import GeminiLLM
+from app.generation.prompt import build_prompt, render_sources
 from app.ingestion.parse import parse_document
+from app.ingestion.pdf import inspect_pdf
+from app.ingestion.pipeline import index_document
 from app.ingestion.validate import sha256_hex
 from app.retrieval.hybrid import HybridRetriever
 
@@ -43,29 +70,56 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 _CACHE = _REPO_ROOT / "eval/.cache"
 _MIME_BY_SUFFIX = {f".{kind}": mime for kind, mime in MIME_TYPES.items()}
 LOAD_PAUSE_SECONDS = RETRY_SECONDS + 5  # longer than the reranker's cooldown after a failed load
+DEFAULT_RPM = 10
+INDEXING_LABEL = "parse, chunk and embed only; excludes DB and Storage writes"
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
-    retrieval = sub.add_parser("retrieval", help="retrieval ablations (no Gemini)")
-    retrieval.add_argument("--user-id", type=UUID, required=True)
-    retrieval.add_argument("--corpus", type=Path, required=True)
-    retrieval.add_argument("--environment", choices=("local", "ec2"), required=True)
-    retrieval.add_argument("--golden", type=Path, default=_REPO_ROOT / "eval/golden_dataset.jsonl")
-    retrieval.add_argument("--check-only", action="store_true", help="map evidence, save nothing")
+    for name, help_text in (
+        ("retrieval", "retrieval ablations (no Gemini)"),
+        ("answer", "answers and judge (Gemini; asks before calling)"),
+    ):
+        p = sub.add_parser(name, help=help_text)
+        p.add_argument("--user-id", type=UUID, required=True)
+        p.add_argument("--corpus", type=Path, required=True)
+        p.add_argument("--environment", choices=("local", "ec2"), required=True)
+        p.add_argument("--golden", type=Path, default=_REPO_ROOT / "eval/golden_dataset.jsonl")
+    sub.choices["retrieval"].add_argument(
+        "--check-only", action="store_true", help="map evidence, save nothing"
+    )
+    sub.choices["answer"].add_argument("--rpm", type=float, default=DEFAULT_RPM)
+    sub.choices["answer"].add_argument("--yes", action="store_true", help="skip the confirmation")
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
-    return run_retrieval(args, get_settings())
+    settings = get_settings()
+    return (
+        run_retrieval(args, settings) if args.command == "retrieval" else run_answer(args, settings)
+    )
 
 
-def run_retrieval(args: argparse.Namespace, settings: Settings) -> int:
-    # 1. Golden file (schema only), then the corpus files it names.
+class _Inputs:
+    """Step 1 and 2 results: the golden file, the corpus files and the account's documents."""
+
+    def __init__(self, golden: Golden, files: dict[str, Path]) -> None:
+        self.golden = golden
+        self.files = files
+        self.data = {name: path.read_bytes() for name, path in files.items()}
+        self.hashes = {name: sha256_hex(raw) for name, raw in self.data.items()}
+        self.documents: dict[str, CorpusDocument] = {}  # by content hash
+
+    def mime(self, name: str) -> str:
+        return _MIME_BY_SUFFIX[self.files[name].suffix.lower()]
+
+
+def _load_inputs(args: argparse.Namespace) -> _Inputs | None:
+    """Step 1: the golden file (schema only), then the corpus files it names."""
     try:
         golden = load_golden(args.golden)
     except GoldenValidationError as exc:
         print("Golden file is invalid:", *exc.errors, sep="\n  ")
-        return 2
+        return None
     print("Golden:", golden.sha256[:12], json.dumps(golden.counts()))
     files = {
         p.name: p for p in sorted(args.corpus.iterdir()) if p.suffix.lower() in _MIME_BY_SUFFIX
@@ -73,35 +127,88 @@ def run_retrieval(args: argparse.Namespace, settings: Settings) -> int:
     missing = sorted(golden.source_files() - files.keys())
     if missing:
         print("Golden source files missing from --corpus:", *missing, sep="\n  ")
-        return 2
-    data = {name: path.read_bytes() for name, path in files.items()}
-    hashes = {name: sha256_hex(raw) for name, raw in data.items()}
+        return None
+    return _Inputs(golden, files)
 
+
+def _check_account(repo: PostgresEvalRepository, user_id: UUID, inputs: _Inputs) -> bool:
+    """Step 2: the account holds exactly the corpus, all ready, so no private documents leak."""
+    documents = repo.corpus_documents(user_id)
+    by_hash = {d.content_hash: d for d in documents if d.status == "ready"}
+    hashes = inputs.hashes
+    problems = [f"{d.filename}: {d.status}" for d in documents if d.status != "ready"]
+    problems += [f"{n}: not indexed" for n, h in hashes.items() if h not in by_hash]
+    problems += [
+        f"{d.filename}: not in --corpus" for h, d in by_hash.items() if h not in hashes.values()
+    ]
+    if problems:
+        print("The eval account must hold exactly the corpus, all ready:", *problems, sep="\n  ")
+        return False
+    inputs.documents = by_hash
+    return True
+
+
+def _models(
+    settings: Settings, pool: Any
+) -> tuple[FastEmbedEmbedder, FastEmbedReranker, HybridRetriever]:
+    embedder = FastEmbedEmbedder(settings.embedding_model, settings.embedding_batch_size)
+    reranker = FastEmbedReranker(
+        settings.reranker_model, settings.reranker_batch_size, settings.reranker_threads
+    )
+    retriever = HybridRetriever(embedder, PostgresDocumentRepository(pool, settings), reranker)
+    return embedder, reranker, retriever
+
+
+def _warm_models(embedder: FastEmbedEmbedder, reranker: FastEmbedReranker) -> None:
+    """Load both models before the first timed question: loading is not latency."""
+    embedder.embed_query("warm-up")
+    warm_up(reranker.score, time.sleep, LOAD_PAUSE_SECONDS)
+
+
+def _snapshot(settings: Settings, defaults: RetrievalConfig, inputs: _Inputs) -> dict[str, Any]:
+    return {
+        "defaults": defaults.model_dump(),
+        "chunk_size_tokens": settings.chunk_size_tokens,
+        "chunk_overlap_tokens": settings.chunk_overlap_tokens,
+        "embedding_model": settings.embedding_model,
+        "reranker_model": settings.reranker_model,
+        "corpus": dict(sorted(inputs.hashes.items())),
+        "git_dirty": _git_state()[1],
+    }
+
+
+def _print_config(defaults: RetrievalConfig) -> None:
+    print("Effective retrieval config (defaults):")
+    print(json.dumps(defaults.model_dump(), indent=2))
+
+
+def _failed(repo: PostgresEvalRepository, exc: Exception, base: dict, snapshot: dict) -> int:
+    message = f"{type(exc).__name__}: {exc}"
+    print(f"Run failed: {message}")
+    _save(repo, NewEvalRun(status="failed", config=snapshot, error_message=message, **base))
+    return 1
+
+
+def run_retrieval(args: argparse.Namespace, settings: Settings) -> int:
+    inputs = _load_inputs(args)
+    if inputs is None:
+        return 2
+    golden = inputs.golden
     pool = create_pool(settings)
     try:
         repo = PostgresEvalRepository(pool, settings)
-        # 2. The account must hold exactly the corpus, all ready: no private documents in runs.
-        documents = repo.corpus_documents(args.user_id)
-        by_hash = {d.content_hash: d for d in documents if d.status == "ready"}
-        problems = [f"{d.filename}: {d.status}" for d in documents if d.status != "ready"]
-        problems += [f"{n}: not indexed" for n, h in hashes.items() if h not in by_hash]
-        problems += [
-            f"{d.filename}: not in --corpus" for h, d in by_hash.items() if h not in hashes.values()
-        ]
-        if problems:
-            print(
-                "The eval account must hold exactly the corpus, all ready:", *problems, sep="\n  "
-            )
+        if not _check_account(repo, args.user_id, inputs):
             return 2
 
         # 3. Re-parse with the app's parser and map evidence to spans.
         texts = []
-        for name, raw in data.items():
-            parsed = parse_document(raw, _MIME_BY_SUFFIX[files[name].suffix.lower()])
+        for name, raw in inputs.data.items():
+            parsed = parse_document(raw, inputs.mime(name))
             sections = tuple(
                 CorpusSection(s.page_number, s.heading, s.start, s.end) for s in parsed.sections
             )
-            texts.append(CorpusText(by_hash[hashes[name]].id, name, parsed.text, sections))
+            doc_id = inputs.documents[inputs.hashes[name]].id
+            texts.append(CorpusText(doc_id, name, parsed.text, sections))
         chunks = repo.corpus_chunks(args.user_id)
         try:
             mapping = map_evidence(golden.items, texts, chunks)
@@ -120,51 +227,33 @@ def run_retrieval(args: argparse.Namespace, settings: Settings) -> int:
 
         # 4. What will run.
         defaults = settings.retrieval_defaults()
-        print("Effective retrieval config (defaults):")
-        print(json.dumps(defaults.model_dump(), indent=2))
+        _print_config(defaults)
         for name, flags in ABLATIONS.items():
             print(f"  {name:9} {flags}")
         answerable = len(golden.answerable)
         print(f"{len(ABLATIONS)} ablations x {answerable} answerable questions")
-
         if not repo.has_eval_columns():
             print("apply 003_eval_runs.sql first")
             return 2
 
-        git_sha, git_dirty = _git_state()
         base = {
             "kind": "retrieval",
             "strategy": "ablations",
             "environment": args.environment,
             "question_count": answerable,
             "dataset_version": golden.sha256,
-            "git_sha": git_sha,
+            "git_sha": _git_state()[0],
         }
-        snapshot = {
-            "defaults": defaults.model_dump(),
-            "chunk_size_tokens": settings.chunk_size_tokens,
-            "chunk_overlap_tokens": settings.chunk_overlap_tokens,
-            "embedding_model": settings.embedding_model,
-            "reranker_model": settings.reranker_model,
-            "corpus": dict(sorted(hashes.items())),
-            "git_dirty": git_dirty,
-        }
+        snapshot = _snapshot(settings, defaults, inputs)
 
         # 5. Retrieval starts: from here on a failure is saved as a failed run.
-        reranker = FastEmbedReranker(
-            settings.reranker_model, settings.reranker_batch_size, settings.reranker_threads
-        )
-        retriever = HybridRetriever(
-            FastEmbedEmbedder(settings.embedding_model, settings.embedding_batch_size),
-            PostgresDocumentRepository(pool, settings),
-            reranker,
-        )
+        embedder, reranker, retriever = _models(settings, pool)
 
         def retrieve(question: str, config: RetrievalConfig) -> RetrievalResult:
             return retriever.retrieve(args.user_id, question, config, RetrievalFilters())
 
         try:
-            warm_up(reranker.score, time.sleep, LOAD_PAUSE_SECONDS)
+            _warm_models(embedder, reranker)
             run = run_ablations(
                 retrieve,
                 golden.items,
@@ -175,17 +264,7 @@ def run_retrieval(args: argparse.Namespace, settings: Settings) -> int:
                 load_pause=LOAD_PAUSE_SECONDS,
             )
         except Exception as exc:  # any failure after retrieval started is recorded
-            print(f"Run failed: {type(exc).__name__}: {exc}")
-            _save(
-                repo,
-                NewEvalRun(
-                    status="failed",
-                    config=snapshot,
-                    error_message=f"{type(exc).__name__}: {exc}",
-                    **base,
-                ),
-            )
-            return 1
+            return _failed(repo, exc, base, snapshot)
 
         snapshot["ablations"] = {name: c.model_dump() for name, c in run.configs.items()}
         record = NewEvalRun(
@@ -199,6 +278,234 @@ def run_retrieval(args: argparse.Namespace, settings: Settings) -> int:
         return 0 if _save(repo, record) else 1
     finally:
         pool.close()
+
+
+def run_answer(args: argparse.Namespace, settings: Settings) -> int:
+    inputs = _load_inputs(args)
+    if inputs is None:
+        return 2
+    golden = inputs.golden
+    pool = create_pool(settings)
+    try:
+        repo = PostgresEvalRepository(pool, settings)
+        if not _check_account(repo, args.user_id, inputs):
+            return 2
+        defaults = settings.retrieval_defaults()
+        _print_config(defaults)
+        print(
+            f"Model {settings.gemini_model}, thinking {settings.gemini_thinking_level}, "
+            f"{args.rpm:g} rpm, {len(golden.items)} questions"
+        )
+        if not repo.has_eval_columns():
+            print("apply 003_eval_runs.sql first")
+            return 2
+
+        base = {
+            "kind": "answer",
+            "strategy": "full",
+            "environment": args.environment,
+            "question_count": len(golden.items),
+            "dataset_version": golden.sha256,
+            "git_sha": _git_state()[0],
+            "llm_model": settings.gemini_model,  # answers and judge: one model per run
+        }
+        system, _ = build_prompt("", [], PLACEHOLDER_NONCE)
+        judge_system, _ = build_judge_prompt("", "", "", "", PLACEHOLDER_NONCE)
+        snapshot = _snapshot(settings, defaults, inputs) | {
+            "gemini_model": settings.gemini_model,
+            "thinking_level": settings.gemini_thinking_level,
+            "answer_max_output_tokens": settings.gemini_max_output_tokens,
+            "judge_max_output_tokens": JUDGE_MAX_OUTPUT_TOKENS,
+            "rpm": args.rpm,
+            "pipeline_version": PIPELINE_VERSION,
+            "prompt_hashes": {
+                "answer_system": hashlib.sha256(system.encode()).hexdigest(),
+                "judge_system": hashlib.sha256(judge_system.encode()).hexdigest(),
+            },
+        }
+
+        # Retrieval starts: once per question, with the defaults. Failures are saved as failed.
+        embedder, reranker, retriever = _models(settings, pool)
+        try:
+            _warm_models(embedder, reranker)
+            questions = []
+            for item in golden.items:
+                result, _ = retrieve_checked(
+                    lambda q, c: retriever.retrieve(args.user_id, q, c, RetrievalFilters()),
+                    item.question,
+                    defaults,
+                    time.sleep,
+                    LOAD_PAUSE_SECONDS,
+                )
+                questions.append(Question(item, result))
+            outcome = asyncio.run(_answer_phase(args, settings, defaults, questions))
+        except RateLimitAbort as exc:
+            print(f"Stopped: {exc}. Nothing saved; rerun to resume from eval/.cache/.")
+            return 1
+        except Exception as exc:  # any other failure after retrieval started is recorded
+            return _failed(repo, exc, base, snapshot)
+        if outcome is None:
+            print("Not confirmed. Nothing saved.")
+            return 0
+
+        metrics = outcome.metrics | {"calls": dict(outcome.counters)}
+        try:
+            metrics["indexing"] = _indexing_throughput(inputs, embedder, settings)
+        except Exception as exc:  # throughput is reported missing, the answers are kept
+            metrics["indexing"] = {"error": type(exc).__name__}
+        record = NewEvalRun(
+            status="completed",
+            config=snapshot,
+            metrics=metrics,
+            per_query=outcome.per_query,
+            **base,
+        )
+        print(json.dumps({k: metrics[k] for k in ("refusals", "outcomes", "calls")}, indent=2))
+        return 0 if _save(repo, record) else 1
+    finally:
+        pool.close()
+
+
+async def _answer_phase(
+    args: argparse.Namespace,
+    settings: Settings,
+    defaults: RetrievalConfig,
+    questions: list[Question],
+) -> Any:
+    """Plan, confirm, answer and judge. None when the user does not confirm."""
+    throttle = Throttle(args.rpm)
+    llm = GeminiLLM(settings, pace=throttle.wait)
+    tap = RateLimitTap(llm)
+    threshold = defaults.abstain_score_threshold
+
+    def events(question: str, chunks: list[RetrievedChunk], top: float | None) -> Any:
+        return answer_events(question, chunks, tap, top_score=top, threshold=threshold)
+
+    setup = AnswerSetup(
+        events=events,
+        judge=llm,
+        tap=tap,
+        throttle=throttle,
+        cache=Cache(_CACHE / "llm"),
+        answer_prompt=lambda q, c: build_prompt(q, c, PLACEHOLDER_NONCE),
+        sources_text=lambda c: render_sources(c, PLACEHOLDER_NONCE),
+        key_parts={
+            "model": settings.gemini_model,
+            "thinking_level": settings.gemini_thinking_level,
+            "environment": args.environment,
+            "pipeline_version": PIPELINE_VERSION,
+        },
+        answer_max_output_tokens=settings.gemini_max_output_tokens,
+        threshold=threshold,
+        llm_retries=settings.gemini_max_retries,
+    )
+    try:
+        plan = plan_calls(questions, setup)
+        print(
+            f"Gemini calls planned: up to {plan.planned()} (answers {plan.answers}, judge "
+            f"{plan.judges}), cache hits {plan.answer_hits + plan.judge_hits}, layer-1 refusals "
+            f"{plan.layer1}, about {plan.planned() / args.rpm:.1f} min at {args.rpm:g} rpm, "
+            f"model {settings.gemini_model}"
+        )
+        print(f"Maximum including retries: {plan.maximum(settings.gemini_max_retries)} calls")
+        if not args.yes and input("Proceed? [y/N] ").strip().lower() != "y":
+            return None
+        return await run_answers(questions, setup)
+    finally:
+        await llm.aclose()
+
+
+class _MemoryIndexing:
+    """IndexingRepository that keeps nothing: throughput without DB writes."""
+
+    def __init__(self, records: dict[UUID, DocumentRecord]) -> None:
+        self._records = records
+        self.chunks = 0
+        self.failed: list[str] = []
+
+    def claim_pending(self, document_id: UUID) -> DocumentRecord | None:
+        return self._records.get(document_id)
+
+    def save_chunks(self, document_id: UUID, title: str | None, chunks: list[NewChunk]) -> bool:
+        self.chunks += len(chunks)
+        return True
+
+    def mark_failed(self, document_id: UUID, message: str) -> None:
+        self.failed.append(message)
+
+    def fail_interrupted(self, message: str) -> int:
+        return 0
+
+
+class _MemoryStorage:
+    """FileStorage serving the corpus bytes: throughput without Storage reads or writes."""
+
+    def __init__(self, data: dict[str, bytes]) -> None:
+        self._data = data
+
+    def download(self, path: str) -> bytes:
+        return self._data[path]
+
+    def upload(self, path: str, data: bytes, content_type: str) -> None:
+        raise NotImplementedError
+
+    def delete(self, path: str) -> None:
+        raise NotImplementedError
+
+    def signed_url(self, path: str, expires_in: int) -> str:
+        raise NotImplementedError
+
+
+def _indexing_throughput(
+    inputs: _Inputs, embedder: FastEmbedEmbedder, settings: Settings
+) -> dict[str, Any]:
+    """The real index_document over the corpus, in memory (the embedder is already loaded)."""
+    now = datetime.now(UTC)
+    records = {}
+    pages = 0
+    for name, raw in inputs.data.items():
+        mime = inputs.mime(name)
+        page_count = inspect_pdf(raw)[0] if mime == MIME_TYPES["pdf"] else None
+        pages += page_count or 0
+        record = DocumentRecord(
+            id=uuid4(),
+            user_id=uuid4(),
+            filename=name,
+            mime_type=mime,
+            size_bytes=len(raw),
+            page_count=page_count,
+            storage_path=name,
+            content_hash=inputs.hashes[name],
+            status="indexing",
+            error_message=None,
+            created_at=now,
+            updated_at=now,
+        )
+        records[record.id] = record
+    repository = _MemoryIndexing(records)
+    storage = _MemoryStorage(inputs.data)
+    started = time.perf_counter()
+    for document_id in records:
+        index_document(
+            document_id,
+            repository=repository,  # type: ignore[arg-type]
+            storage=storage,  # type: ignore[arg-type]
+            embedder=embedder,
+            settings=settings,
+        )
+    seconds = time.perf_counter() - started
+    if repository.failed:
+        return {"error": f"{len(repository.failed)} documents failed to index"}
+    return {
+        "docs": len(records),
+        "pages": pages,  # PDF pages only
+        "chunks": repository.chunks,
+        "seconds": round(seconds, 3),
+        "docs_per_s": len(records) / seconds,
+        "pages_per_s": pages / seconds,
+        "chunks_per_s": repository.chunks / seconds,
+        "label": INDEXING_LABEL,
+    }
 
 
 def _save(repo: PostgresEvalRepository, record: NewEvalRun) -> bool:

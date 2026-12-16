@@ -63,6 +63,12 @@ def build_prompt(
 ) -> tuple[str, str]:
     """Return ``(system, user)`` prompts. Source n is ``chunks[n - 1]``."""
     nonce = nonce or new_nonce()
+    user = render_sources(chunks, nonce) + f"\n\nQuestion: {question}"
+    return _SYSTEM_TEMPLATE.format(nonce=nonce, marker=ABSTAIN_MARKER), user
+
+
+def render_sources(chunks: list[RetrievedChunk], nonce: str) -> str:
+    """The numbered source blocks exactly as the answering model sees them."""
     blocks = []
     for n, chunk in enumerate(chunks, start=1):
         meta = [f"filename: {clean_label(chunk.filename)}"]
@@ -74,5 +80,4 @@ def build_prompt(
             f'<source-{nonce} id="{n}">\n' + "\n".join(meta) + f"\ntext:\n{chunk.text}\n"
             f"</source-{nonce}>"
         )
-    user = "Sources:\n\n" + "\n\n".join(blocks) + f"\n\nQuestion: {question}"
-    return _SYSTEM_TEMPLATE.format(nonce=nonce, marker=ABSTAIN_MARKER), user
+    return "Sources:\n\n" + "\n\n".join(blocks)

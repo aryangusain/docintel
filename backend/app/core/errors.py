@@ -53,8 +53,16 @@ class StorageUnavailableError(Exception):
 class LLMRateLimitedError(Exception):
     """The LLM provider rate-limited the request (HTTP 429)."""
 
-    def __init__(self) -> None:
+    def __init__(self, daily: bool = False) -> None:
         super().__init__("The AI service is busy. Please try again in a minute.")
+        self.daily = daily  # a per-day quota: waiting a minute will not help
+
+
+class LLMInvalidOutputError(Exception):
+    """Structured output was cut off or did not match the schema (evaluation judge only)."""
+
+    def __init__(self) -> None:
+        super().__init__("The model returned invalid structured output.")
 
 
 class LLMUnavailableError(Exception):

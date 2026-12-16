@@ -18,6 +18,9 @@ logger = logging.getLogger(__name__)
 NO_CONTEXT_ANSWER = "I couldn't find anything in your documents that answers this question."
 INSUFFICIENT_ANSWER = "Your documents don't contain the answer to this question."
 INTERNAL_ERROR_MESSAGE = "Something went wrong while answering. Please try again."
+# Raise whenever the prompt, the output guard or the citation logic changes: it is part of the
+# evaluation cache keys, so cached answers and verdicts from older logic are not reused.
+PIPELINE_VERSION = 1
 
 _ERROR_CODES: dict[type[Exception], str] = {
     LLMRateLimitedError: "rate_limited",
