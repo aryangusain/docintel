@@ -33,6 +33,7 @@ async def test_real_judge_call_returns_a_scorable_verdict() -> None:
         SOURCES,
         "The Zephyr pump is serviced every 37 days [1].",
         "Every 37 days.",
+        [1],
     )
     try:
         verdict = await llm.complete_json(

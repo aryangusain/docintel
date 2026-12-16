@@ -310,7 +310,7 @@ def run_answer(args: argparse.Namespace, settings: Settings) -> int:
             "llm_model": settings.gemini_model,  # answers and judge: one model per run
         }
         system, _ = build_prompt("", [], PLACEHOLDER_NONCE)
-        judge_system, _ = build_judge_prompt("", "", "", "", PLACEHOLDER_NONCE)
+        judge_system, _ = build_judge_prompt("", "", "", "", [], PLACEHOLDER_NONCE)
         snapshot = _snapshot(settings, defaults, inputs) | {
             "gemini_model": settings.gemini_model,
             "thinking_level": settings.gemini_thinking_level,

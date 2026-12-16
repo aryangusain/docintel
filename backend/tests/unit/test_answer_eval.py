@@ -1,5 +1,6 @@
 """Answer evaluation with the real answer_events, a fake LLM, a fake judge and a fake clock."""
 
+import json
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -109,7 +110,9 @@ CHUNK = RetrievedChunk(
 )
 
 
-def question(n: int, *, score: float = 3.0, chunks: bool = True, answerable: bool = True):
+def question(
+    n: int, *, score: float = 3.0, chunks: bool = True, answerable: bool = True, count: int = 1
+):
     stage = StageTrace(
         stage="rerank",
         status="ok",
@@ -117,7 +120,8 @@ def question(n: int, *, score: float = 3.0, chunks: bool = True, answerable: boo
         items=[TraceItem(chunk_id=CHUNK.chunk_id, rank=1, score=score)],
     )
     trace = RetrievalTrace(embed_ms=1.0, search_ms=2.0, total_ms=10.0, stages=[stage])
-    result = RetrievalResult(chunks=[CHUNK] if chunks else [], trace=trace)
+    sources = [CHUNK] + [CHUNK.model_copy(update={"chunk_id": uuid4()}) for _ in range(count - 1)]
+    result = RetrievalResult(chunks=sources if chunks else [], trace=trace)
     common = {"id": f"DI-{n:03d}", "question": f"question {n}?", "expected_answer": "37 days"}
     if answerable:
         item = GoldenItem(
@@ -344,3 +348,48 @@ async def test_the_judge_sees_the_sources_as_the_answering_model_did(tmp_path: P
     ((system, prompt),) = judge.calls
     assert render_sources([CHUNK], PLACEHOLDER_NONCE) in prompt
     assert "The pump runs 37 days [1]." in prompt
+
+
+def judged_sources(*sources: int) -> JudgeVerdict:
+    return JudgeVerdict.model_validate(
+        {
+            "claims": [
+                {
+                    "claim": "c",
+                    "supported": True,
+                    "citations": [{"source": s, "supports": True} for s in sources],
+                }
+            ],
+            "correctness": "correct",
+            "reason": "r",
+        }
+    )
+
+
+async def test_a_range_citation_is_judged_as_each_number(tmp_path: Path) -> None:
+    setup, _, judge, _ = make(tmp_path, "Facts [1-3].", judge=FakeJudge(judged_sources(1, 2, 3)))
+    run = await run_answers([question(1, count=3)], setup)
+    row = run.per_query[0]
+    assert row["citations"] == [1, 2, 3]
+    assert judge.calls[0][1].endswith("(exactly these): 1, 2, 3")
+    assert row["rejected"] is None and row["score"]["citation_accuracy"] == 1.0
+
+
+async def test_a_range_judged_as_one_number_is_not_trusted(tmp_path: Path) -> None:
+    setup, _, _, _ = make(tmp_path, "Facts [1-3].", judge=FakeJudge(judged_sources(1)))
+    run = await run_answers([question(1, count=3)], setup)
+    assert run.per_query[0]["rejected"] == "citation_not_judged"
+
+
+async def test_parsed_citation_numbers_are_part_of_the_judge_cache_key(tmp_path: Path) -> None:
+    setup, _, _, _ = make(tmp_path, "Facts [1].")
+    q = question(1, count=3)
+    await run_answers([q], setup)
+    again, _, _, _ = make(tmp_path)
+    assert plan_calls([q], again).judge_hits == 1
+    # Same answer text, other parsed numbers (e.g. after a citation-parser change): a miss.
+    (entry,) = [p for p in (tmp_path / "llm").iterdir() if '"outcome"' in p.read_text("utf-8")]
+    record = json.loads(entry.read_text("utf-8"))
+    entry.write_text(json.dumps(record | {"citations": [1, 2]}), encoding="utf-8")
+    plan = plan_calls([q], again)
+    assert (plan.answer_hits, plan.judge_hits, plan.judges) == (1, 0, 1)

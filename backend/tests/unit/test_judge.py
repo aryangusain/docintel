@@ -30,7 +30,9 @@ def claim(supported: bool, *citations: tuple[int, bool]) -> dict:
 
 
 def test_each_input_is_in_its_own_nonce_block_and_injection_stays_inside() -> None:
-    system, prompt = build_judge_prompt("Q?", "Sources: S", INJECTION, "REF", nonce="abc123")
+    system, prompt = build_judge_prompt(
+        "Q?", "Sources: S", INJECTION, "REF", [2, 1, 2], nonce="abc123"
+    )
     tags = re.findall(r"<(/?)(\w+)-abc123>", prompt)
     assert tags == [
         ("", "question"),
@@ -49,8 +51,8 @@ def test_each_input_is_in_its_own_nonce_block_and_injection_stays_inside() -> No
 
 
 def test_a_random_nonce_per_call() -> None:
-    first = build_judge_prompt("q", "s", "a", "r")[1]
-    second = build_judge_prompt("q", "s", "a", "r")[1]
+    first = build_judge_prompt("q", "s", "a", "r", [1])[1]
+    second = build_judge_prompt("q", "s", "a", "r", [1])[1]
     assert first != second
 
 
@@ -89,3 +91,18 @@ def test_claim_count_and_correctness_are_validated() -> None:
         verdict(*[claim(True)] * (MAX_CLAIMS + 1))
     with pytest.raises(ValidationError):
         verdict(claim(True), correctness="mostly")
+
+
+def test_parsed_citation_numbers_follow_the_blocks_outside_them() -> None:
+    _, prompt = build_judge_prompt("q", "s", "Facts [3] [1-2].", "r", [3, 1, 2, 1], nonce="n1")
+    after_blocks = prompt.split("</reference-n1>")[1]
+    assert after_blocks.strip() == "Parsed citation numbers to judge (exactly these): 1, 2, 3"
+    _, none = build_judge_prompt("q", "s", "No citations.", "r", [], nonce="n1")
+    assert none.endswith("(exactly these): none")
+
+
+def test_system_prompt_explains_every_citation_form() -> None:
+    system, _ = build_judge_prompt("q", "s", "a", "r", [1])
+    for form in ("[1, 2] means sources 1 and 2", "[1-3] means", "sources 1, 2 and 3", "[Source 1]"):
+        assert form in system
+    assert "one entry per source number" in system

@@ -534,3 +534,12 @@ async def test_complete_json_logs_no_output(caplog: pytest.LogCaptureFixture) ->
         with pytest.raises(LLMInvalidOutputError):
             await make(client)[0].complete_json("s", "p", Answer, max_output_tokens=10)
     assert "secret answer text" not in caplog.text
+
+
+async def test_complete_json_is_limited_by_the_deadline_not_the_read_timeout() -> None:
+    # The reply takes longer than the per-read timeout but fits in the deadline.
+    client = FakeClient([0.3, json_reply('{"value": 3}')])
+    llm, _ = make(
+        client, gemini_timeout_seconds=0.1, gemini_deadline_seconds=2, gemini_max_retries=0
+    )
+    assert await llm.complete_json("s", "p", Answer, max_output_tokens=10) == Answer(value=3)

@@ -169,7 +169,7 @@ def plan_calls(questions: list[Question], setup: AnswerSetup) -> CallPlan:
         answer_hits += 1
         record = AnswerRecord.model_validate(cached)
         if needs_judge(record):
-            if setup.cache.get(_judge_key(q, record.text, setup)) is None:
+            if setup.cache.get(_judge_key(q, record.text, record.citations, setup)) is None:
                 judges += 1
             else:
                 judge_hits += 1
@@ -207,12 +207,14 @@ def _answer_key(q: Question, setup: AnswerSetup) -> str:
     )
 
 
-def _judge_key(q: Question, answer: str, setup: AnswerSetup) -> str:
+def _judge_key(q: Question, answer: str, cited: list[int], setup: AnswerSetup) -> str:
+    """The parsed citation numbers are in the prompt, so they are part of the key."""
     system, prompt = build_judge_prompt(
         q.item.question,
         setup.sources_text(q.result.chunks),
         answer,
         q.item.expected_answer,
+        cited,
         PLACEHOLDER_NONCE,
     )
     return cache_key(
@@ -300,12 +302,16 @@ async def _judge(
     q: Question, record: AnswerRecord, setup: AnswerSetup, counters: Counter[str]
 ) -> tuple[JudgeVerdict | None, JudgeStatus, bool]:
     """(verdict, status, ended rate-limited)."""
-    key = _judge_key(q, record.text, setup)
+    key = _judge_key(q, record.text, record.citations, setup)
     if (cached := setup.cache.get(key)) is not None:
         counters["judge_cached"] += 1
         return JudgeVerdict.model_validate(cached["verdict"]), "cache", False
     system, prompt = build_judge_prompt(
-        q.item.question, setup.sources_text(q.result.chunks), record.text, q.item.expected_answer
+        q.item.question,
+        setup.sources_text(q.result.chunks),
+        record.text,
+        q.item.expected_answer,
+        record.citations,
     )  # a fresh random nonce for the real call
     invalid = limited = 0
     while True:
