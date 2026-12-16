@@ -257,4 +257,44 @@ describe('playground', () => {
     expect(within(keyword).getByText(HOSTILE, { selector: 'p' })).toBeInTheDocument()
     expect(within(keyword).getAllByText(/<b>evil<\/b>\.docx/).length).toBeGreaterThan(0)
   })
+
+  it('says the LLM would be called when layer 1 passes', async () => {
+    await runQuery()
+    const timing = await screen.findByRole('region', { name: 'Timing and abstention' })
+    expect(timing).toHaveTextContent('Passes: the LLM would be called')
+    expect(timing).not.toHaveTextContent('Would refuse')
+  })
+
+  it('shows the question the results belong to, as plain text', async () => {
+    await runQuery('<b>pump</b> interval?')
+    await column('Semantic')
+    expect(screen.getByText('<b>pump</b> interval?', { selector: 'p' })).toHaveTextContent(
+      'Results for: <b>pump</b> interval?',
+    )
+    expect(document.querySelector('main b')).toBeNull()
+  })
+
+  it('clears the previous result when a new run starts, so a failure shows no old results', async () => {
+    await runQuery('first question')
+    await column('Semantic')
+    let release!: () => void
+    reply = () => jsonResponse({ detail: [{ msg: 'Value error, bad combination' }] }, 422)
+    const pending = new Promise<void>((resolve) => (release = resolve))
+    const original = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url, init) => {
+      if (url !== '/api/documents') await pending
+      return original(url, init)
+    })
+    fireEvent.change(screen.getByLabelText('Question'), { target: { value: 'second question' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Run retrieval' }))
+    // While the second run is in flight, the first run's results are already gone.
+    await waitFor(() =>
+      expect(screen.queryByRole('region', { name: 'Semantic' })).not.toBeInTheDocument(),
+    )
+    expect(screen.queryByText(/Results for:/)).not.toBeInTheDocument()
+    release()
+    expect(await screen.findByRole('alert')).toHaveTextContent('Value error, bad combination')
+    expect(screen.queryByRole('region', { name: 'Semantic' })).not.toBeInTheDocument()
+    expect(screen.queryByText(/first question/, { selector: 'p' })).not.toBeInTheDocument()
+  })
 })

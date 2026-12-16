@@ -73,6 +73,7 @@ export function PlaygroundPage() {
   const [numbers, setNumbers] = useState(EMPTY_NUMBERS)
   const [toggles, setToggles] = useState(ALL_ON)
   const [result, setResult] = useState<PlaygroundResult | null>(null)
+  const [asked, setAsked] = useState('') // the question the shown result belongs to
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const controllerRef = useRef<AbortController | null>(null)
@@ -102,6 +103,7 @@ export function PlaygroundPage() {
     controllerRef.current = controller
     setBusy(true)
     setError(null)
+    setResult(null) // a failed run must never leave the previous result on screen
     try {
       const out = await retrieve(
         q,
@@ -110,6 +112,7 @@ export function PlaygroundPage() {
         controller.signal,
       )
       setResult(out)
+      setAsked(q)
     } catch (err) {
       if (!controller.signal.aborted) setError(errorText(err))
     } finally {
@@ -222,6 +225,10 @@ export function PlaygroundPage() {
 
       {result && view && (
         <div className="space-y-8" aria-live="polite">
+          <p>
+            <span className="text-muted">Results for: </span>
+            {asked}
+          </p>
           <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-4">
             <StageTable
               title="Semantic"
@@ -316,7 +323,9 @@ export function PlaygroundPage() {
               <div>
                 <dt className="text-small text-muted">Layer 1 abstention</dt>
                 <dd className={result.would_abstain ? 'text-danger' : ''}>
-                  {result.would_abstain ? 'Would refuse without calling the LLM' : 'Would answer'}
+                  {result.would_abstain
+                    ? 'Would refuse without calling the LLM'
+                    : 'Passes: the LLM would be called'}
                 </dd>
               </div>
             </dl>
