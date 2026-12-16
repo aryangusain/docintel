@@ -76,3 +76,11 @@ class QuotaExceededError(Exception):
 
     def __init__(self) -> None:
         super().__init__("Daily question limit reached. Try again tomorrow.")
+
+
+class RerankerBusyError(Exception):
+    """Another rerank held the model longer than the caller may wait; use the previous order."""
+
+
+class RerankerLoadError(Exception):
+    """The reranker model failed to load recently; loading is not retried yet."""

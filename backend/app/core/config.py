@@ -20,24 +20,42 @@ class RetrievalConfig(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    dense_candidates: int = Field(default=20, gt=0)
-    keyword_candidates: int = Field(default=20, gt=0)
-    rerank_candidates: int = Field(default=15, gt=0)
-    final_context_chunks: int = Field(default=5, gt=0)
-    rrf_k: int = Field(default=60, gt=0)
+    # Upper bounds are strict because requests may override these values.
+    dense_candidates: int = Field(default=20, gt=0, le=100)
+    keyword_candidates: int = Field(default=20, gt=0, le=100)
+    # Reranking 15 takes ~1.4 s and other callers wait at most 3 s for their turn.
+    rerank_candidates: int = Field(default=15, gt=0, le=30)
+    final_context_chunks: int = Field(default=5, gt=0, le=20)
+    rrf_k: int = Field(default=60, gt=0, le=1000)
+    # Embedding-model tokens of the final context. Never trims at the defaults (5 x <= 510).
+    context_token_budget: int = Field(default=3000, gt=0, le=8000)
     # Cross-encoder logits can be negative, so this is intentionally unbounded.
     abstain_score_threshold: float = 0.0
+    # Stage switches, so Phase 4 can compare dense, +keyword, +RRF, +rerank, +dedup. Keyword
+    # without RRF merges the two lists by interleaving ranks (dense 1, keyword 1, dense 2, ...).
+    use_keyword: bool = True
+    use_rrf: bool = True
+    use_rerank: bool = True
+    use_dedup: bool = True
 
     @model_validator(mode="after")
     def _check_stage_sizes(self) -> Self:
+        if self.use_rrf and not self.use_keyword:
+            raise ValueError("use_rrf requires use_keyword")
+        pool = self.dense_candidates + (self.keyword_candidates if self.use_keyword else 0)
         if self.final_context_chunks > self.rerank_candidates:
             raise ValueError("final_context_chunks must be <= rerank_candidates")
-        if self.rerank_candidates > self.dense_candidates + self.keyword_candidates:
-            raise ValueError("rerank_candidates must be <= dense_candidates + keyword_candidates")
+        if self.rerank_candidates > pool:
+            raise ValueError(
+                "rerank_candidates must be <= dense_candidates (+ keyword_candidates with keyword)"
+            )
         return self
 
     def with_overrides(self, **overrides: Any) -> Self:
-        """Return a new, fully validated config with the given fields replaced."""
+        """Return a new, fully validated config with the given fields replaced.
+
+        model_validate, not model_copy(update=...): the copy would skip bounds and the rules above.
+        """
         return self.model_validate({**self.model_dump(), **overrides})
 
 
@@ -85,6 +103,10 @@ class Settings(BaseSettings):
     # Models
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     reranker_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
+    # Measured (15 candidates, 2 threads): batch 1 was fastest and peaked at 247 MB RSS; batch 64
+    # peaked at 1 GB, too much for a 2 GB server.
+    reranker_batch_size: int = Field(default=1, gt=0, le=64)
+    reranker_threads: int | None = Field(default=None, gt=0)  # None: onnxruntime's default
 
     # Upload limits
     max_file_size_mb: int = Field(default=5, gt=0)
@@ -103,6 +125,7 @@ class Settings(BaseSettings):
     rerank_candidates: int = _RETRIEVAL_DEFAULTS.rerank_candidates
     final_context_chunks: int = _RETRIEVAL_DEFAULTS.final_context_chunks
     rrf_k: int = _RETRIEVAL_DEFAULTS.rrf_k
+    context_token_budget: int = _RETRIEVAL_DEFAULTS.context_token_budget
     abstain_score_threshold: float = _RETRIEVAL_DEFAULTS.abstain_score_threshold
 
     # Rate limits and quotas
@@ -126,6 +149,7 @@ class Settings(BaseSettings):
             rerank_candidates=self.rerank_candidates,
             final_context_chunks=self.final_context_chunks,
             rrf_k=self.rrf_k,
+            context_token_budget=self.context_token_budget,
             abstain_score_threshold=self.abstain_score_threshold,
         )
 

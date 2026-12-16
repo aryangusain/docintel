@@ -6,6 +6,7 @@ is missing.
 
 import os
 from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import date
 from uuid import UUID, uuid4
 
@@ -15,6 +16,7 @@ from app.core.config import Settings
 from app.core.documents import DocumentRecord
 from app.db.documents import PostgresDocumentRepository, create_pool
 from app.embedding.fastembed import FastEmbedEmbedder
+from app.embedding.reranker import FastEmbedReranker
 from app.ingestion.pipeline import index_document
 from app.ingestion.upload import register_upload
 from app.storage.supabase import SupabaseStorage, create_storage
@@ -72,17 +74,27 @@ def embedder(settings: Settings) -> FastEmbedEmbedder:
 
 
 @pytest.fixture
-def document(
+def reranker(settings: Settings) -> FastEmbedReranker:
+    return FastEmbedReranker(
+        settings.reranker_model, settings.reranker_batch_size, settings.reranker_threads
+    )
+
+
+@contextmanager
+def indexed(
+    data: bytes,
+    filename: str,
+    *,
     settings: Settings,
     repo: PostgresDocumentRepository,
     storage: SupabaseStorage,
     embedder: FastEmbedEmbedder,
     user_id: UUID,
 ) -> Iterator[DocumentRecord]:
-    data = f"Run {uuid4()}\n\n{FILLER * 60}\n\n{ANSWER}\n\n{FILLER * 60}\n".encode()
+    """Upload and index ``data`` as the test user; remove the row and the object afterwards."""
     record = register_upload(
         user_id=user_id,
-        raw_filename="pump-manual.txt",
+        raw_filename=filename,
         data=data,
         settings=settings,
         repository=repo,
@@ -92,12 +104,61 @@ def document(
         index_document(
             record.id, repository=repo, storage=storage, embedder=embedder, settings=settings
         )
-        indexed = repo.get_for_user(user_id, record.id)
-        assert indexed is not None and indexed.status == "ready"
-        yield indexed
+        ready = repo.get_for_user(user_id, record.id)
+        assert ready is not None and ready.status == "ready"
+        yield ready
     finally:  # both idempotent
         storage.delete(record.storage_path)
         repo.delete(user_id, record.id)
+
+
+@pytest.fixture
+def document(
+    settings: Settings,
+    repo: PostgresDocumentRepository,
+    storage: SupabaseStorage,
+    embedder: FastEmbedEmbedder,
+    user_id: UUID,
+) -> Iterator[DocumentRecord]:
+    data = f"Run {uuid4()}\n\n{FILLER * 60}\n\n{ANSWER}\n\n{FILLER * 60}\n".encode()
+    with indexed(
+        data,
+        "pump-manual.txt",
+        settings=settings,
+        repo=repo,
+        storage=storage,
+        embedder=embedder,
+        user_id=user_id,
+    ) as record:
+        yield record
+
+
+ERROR_ANSWER = "Error E-4012 on the pump means the intake valve is blocked by debris."
+PUMP_REPEAT = "The pump runs and the pump hums while the pump pumps. "
+
+
+@pytest.fixture
+def error_code_document(
+    settings: Settings,
+    repo: PostgresDocumentRepository,
+    storage: SupabaseStorage,
+    embedder: FastEmbedEmbedder,
+    user_id: UUID,
+) -> Iterator[DocumentRecord]:
+    """One chunk repeats "pump" many times; a different chunk holds the E-4012 code."""
+    data = (
+        f"Run {uuid4()}\n\n{PUMP_REPEAT * 40}\n\n{FILLER * 60}\n\n{ERROR_ANSWER}\n\n{FILLER * 60}\n"
+    ).encode()
+    with indexed(
+        data,
+        "error-codes.txt",
+        settings=settings,
+        repo=repo,
+        storage=storage,
+        embedder=embedder,
+        user_id=user_id,
+    ) as record:
+        yield record
 
 
 @pytest.fixture

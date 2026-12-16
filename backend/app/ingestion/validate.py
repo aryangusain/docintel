@@ -17,6 +17,7 @@ import charset_normalizer
 import docx
 
 from app.core.config import Settings
+from app.core.documents import MIME_TYPES
 from app.core.errors import FileTooLargeError, InvalidDocumentError, UnsupportedFileTypeError
 from app.ingestion.pdf import inspect_pdf
 
@@ -27,11 +28,6 @@ MAX_DOCX_ENTRIES = 1000
 # not by file extension, so a cap on .xml/.rels names alone could be bypassed.
 MAX_DOCX_UNCOMPRESSED_BYTES = 20 * MIB
 
-MIME_TYPES = {
-    "pdf": "application/pdf",
-    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    "txt": "text/plain",
-}
 
 # python-docx/lxml parsing is CPU and memory heavy: parse one DOCX at a time.
 DOCX_LOCK = threading.Lock()

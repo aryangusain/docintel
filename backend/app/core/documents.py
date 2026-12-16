@@ -9,6 +9,15 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
+type FileType = Literal["pdf", "docx", "txt"]
+
+# The allowed upload types; also what the file-type filter matches documents.mime_type against.
+MIME_TYPES: dict[FileType, str] = {
+    "pdf": "application/pdf",
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "txt": "text/plain",
+}
+
 DocumentStatus = Literal["pending", "indexing", "ready", "failed"]
 
 

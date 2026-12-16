@@ -15,7 +15,7 @@ def rows(n: int) -> list[RetrievedChunk]:
             char_start=i * 100,
             char_end=i * 100 + 50,
             text=f"chunk {i}\n\n text " + "x" * 400,
-            distance=0.1,
+            token_count=10,
         )
         for i in range(1, n + 1)
     ]
@@ -76,7 +76,7 @@ def test_evidence_after_character_300_is_in_the_snippet() -> None:
         char_start=1000,
         char_end=1000 + len(text),
         text=text,
-        distance=0.1,
+        token_count=10,
     )
     (citation,), _ = extract_citations("Every 37 days [1].", [chunk])
     assert "Zephyr pump is serviced every 37 days" in citation.snippet

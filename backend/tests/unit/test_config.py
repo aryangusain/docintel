@@ -73,6 +73,60 @@ def test_with_overrides_rejects_invalid(overrides: dict[str, int]) -> None:
         RetrievalConfig().with_overrides(**overrides)
 
 
+def test_stage_switches_default_on() -> None:
+    cfg = RetrievalConfig()
+    assert (cfg.use_keyword, cfg.use_rrf, cfg.use_rerank, cfg.use_dedup) == (True,) * 4
+    assert cfg.context_token_budget == 3000
+
+
+@pytest.mark.parametrize(
+    ("field", "highest"),
+    [
+        ("dense_candidates", 100),
+        ("keyword_candidates", 100),
+        ("rerank_candidates", 30),
+        ("final_context_chunks", 20),
+        ("rrf_k", 1000),
+        ("context_token_budget", 8000),
+    ],
+)
+def test_strict_upper_bounds(field: str, highest: int) -> None:
+    big = {"dense_candidates": 100, "keyword_candidates": 100, "rerank_candidates": 30}
+    assert getattr(RetrievalConfig().with_overrides(**{**big, field: highest}), field) == highest
+    with pytest.raises(ValidationError):
+        RetrievalConfig().with_overrides(**{**big, field: highest + 1})
+
+
+def test_rrf_without_keyword_is_rejected() -> None:
+    with pytest.raises(ValidationError, match="use_rrf requires use_keyword"):
+        RetrievalConfig(use_keyword=False)
+    dense_only = RetrievalConfig(use_keyword=False, use_rrf=False)
+    assert dense_only.use_keyword is False
+
+
+def test_without_keyword_the_pool_is_dense_only() -> None:
+    # 15 rerank candidates fit 20 dense, but not 10 dense once keyword is off.
+    RetrievalConfig(dense_candidates=10, keyword_candidates=10)
+    with pytest.raises(ValidationError, match="rerank_candidates"):
+        RetrievalConfig(dense_candidates=10, use_keyword=False, use_rrf=False)
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"rerank_candidates": 0},  # bound
+        {"use_rrf": True, "use_keyword": False},  # combination rule
+        {"final_context_chunks": 6, "rerank_candidates": 5},  # size rule
+        {"user_id": "x"},  # unknown field
+    ],
+)
+def test_with_overrides_really_revalidates(overrides: dict[str, object]) -> None:
+    # model_copy(update=...) would accept all of these silently.
+    assert RetrievalConfig().model_copy(update=overrides) is not None
+    with pytest.raises(ValidationError):
+        RetrievalConfig().with_overrides(**overrides)
+
+
 def test_abstain_threshold_allows_negative_logits() -> None:
     assert RetrievalConfig(abstain_score_threshold=-3.5).abstain_score_threshold == -3.5
 
@@ -124,9 +178,16 @@ def test_env_flows_into_retrieval_defaults(clean_env: pytest.MonkeyPatch) -> Non
     assert cfg.abstain_score_threshold == -2.0
 
 
-def test_invalid_retrieval_env_fails_at_construction(clean_env: pytest.MonkeyPatch) -> None:
-    clean_env.setenv("FINAL_CONTEXT_CHUNKS", "50")
-    with pytest.raises(ValidationError):
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [("FINAL_CONTEXT_CHUNKS", "50"), ("RERANK_CANDIDATES", "40"), ("CONTEXT_TOKEN_BUDGET", "9000")],
+)
+def test_invalid_retrieval_env_fails_at_construction(
+    clean_env: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    # Settings is built first thing in lifespan, so this stops startup, naming the field.
+    clean_env.setenv(name, value)
+    with pytest.raises(ValidationError, match=name.lower()):
         make_settings()
 
 
