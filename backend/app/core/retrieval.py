@@ -68,6 +68,16 @@ class ChunkSearch(Protocol):
         ...
 
 
+class Reranker(Protocol):
+    def score(self, query: str, texts: list[str]) -> list[float]:
+        """One relevance logit per text, in order (may be negative; higher is better).
+
+        Blocking: run in a thread. Raises RerankerBusyError, RerankerLoadError, or any other
+        exception on failure; callers fall back to the previous order.
+        """
+        ...
+
+
 class TraceItem(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -80,10 +90,11 @@ class TraceItem(BaseModel):
 class StageTrace(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    stage: Literal["dense", "keyword", "fusion", "final"]
-    status: Literal["ok", "skipped"]
+    stage: Literal["dense", "keyword", "fusion", "rerank", "final"]
+    status: Literal["ok", "skipped", "failed"]
     ms: float | None  # None: timed together in RetrievalTrace.search_ms (one SQL statement)
     items: list[TraceItem]
+    reason: Literal["busy", "load_failed", "error"] | None = None  # why a stage failed
 
 
 class RetrievalTrace(BaseModel):

@@ -238,6 +238,10 @@ def test_lifespan_runs_startup_validation(monkeypatch: pytest.MonkeyPatch) -> No
         gemini_api_key = SecretStr("")  # no LLM client either
         embedding_model = "bge"  # loaded lazily: never here
         embedding_batch_size = 1
+        reranker_model = "minilm"  # loaded lazily too
+        reranker_batch_size = 1
+        reranker_threads = None
+        environment = "test"  # no warm-up thread outside production
 
         def validate_for_startup(self) -> None:
             calls.append("validated")

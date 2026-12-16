@@ -16,6 +16,7 @@ from app.core.config import Settings
 from app.core.documents import DocumentRecord
 from app.db.documents import PostgresDocumentRepository, create_pool
 from app.embedding.fastembed import FastEmbedEmbedder
+from app.embedding.reranker import FastEmbedReranker
 from app.ingestion.pipeline import index_document
 from app.ingestion.upload import register_upload
 from app.storage.supabase import SupabaseStorage, create_storage
@@ -70,6 +71,13 @@ FILLER = "Quarterly budgets are reviewed by the finance committee in the main of
 @pytest.fixture
 def embedder(settings: Settings) -> FastEmbedEmbedder:
     return FastEmbedEmbedder(settings.embedding_model, settings.embedding_batch_size)
+
+
+@pytest.fixture
+def reranker(settings: Settings) -> FastEmbedReranker:
+    return FastEmbedReranker(
+        settings.reranker_model, settings.reranker_batch_size, settings.reranker_threads
+    )
 
 
 @contextmanager

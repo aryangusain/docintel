@@ -27,10 +27,11 @@ class RetrievalConfig(BaseModel):
     rrf_k: int = Field(default=60, gt=0)
     # Cross-encoder logits can be negative, so this is intentionally unbounded.
     abstain_score_threshold: float = 0.0
-    # Stage switches, so Phase 4 can compare dense, +keyword, +RRF. Keyword without RRF merges
-    # the two lists by interleaving ranks (dense 1, keyword 1, dense 2, ...).
+    # Stage switches, so Phase 4 can compare dense, +keyword, +RRF, +rerank. Keyword without RRF
+    # merges the two lists by interleaving ranks (dense 1, keyword 1, dense 2, ...).
     use_keyword: bool = True
     use_rrf: bool = True
+    use_rerank: bool = True
 
     @model_validator(mode="after")
     def _check_stage_sizes(self) -> Self:
@@ -97,6 +98,10 @@ class Settings(BaseSettings):
     # Models
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     reranker_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
+    # Measured (15 candidates, 2 threads): batch 1 was fastest and peaked at 247 MB RSS; batch 64
+    # peaked at 1 GB, too much for a 2 GB server.
+    reranker_batch_size: int = Field(default=1, gt=0, le=64)
+    reranker_threads: int | None = Field(default=None, gt=0)  # None: onnxruntime's default
 
     # Upload limits
     max_file_size_mb: int = Field(default=5, gt=0)

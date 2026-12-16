@@ -12,6 +12,7 @@ from app.core.documents import DocumentRecord
 from app.core.retrieval import RetrievalFilters, RetrievalResult
 from app.db.documents import HYBRID_SEARCH, PostgresDocumentRepository, search_params
 from app.embedding.fastembed import FastEmbedEmbedder
+from app.embedding.reranker import FastEmbedReranker
 from app.retrieval.hybrid import HybridRetriever, sort_keyword
 
 pytestmark = pytest.mark.integration
@@ -32,10 +33,11 @@ def all_stage_ids(result: RetrievalResult) -> set[UUID]:
 def test_question_finds_the_right_chunk(
     repo: PostgresDocumentRepository,
     embedder: FastEmbedEmbedder,
+    reranker: FastEmbedReranker,
     document: DocumentRecord,
     user_id: UUID,
 ) -> None:
-    retriever = HybridRetriever(embedder, repo)
+    retriever = HybridRetriever(embedder, repo, reranker)
     only_doc = RetrievalFilters(document_ids=[document.id])
 
     result = retriever.retrieve(user_id, ZEPHYR, RetrievalConfig(), only_doc)
@@ -57,6 +59,7 @@ def test_question_finds_the_right_chunk(
 def test_error_code_beats_a_chunk_repeating_pump(
     repo: PostgresDocumentRepository,
     embedder: FastEmbedEmbedder,
+    reranker: FastEmbedReranker,
     error_code_document: DocumentRecord,
     user_id: UUID,
 ) -> None:
@@ -73,18 +76,23 @@ def test_error_code_beats_a_chunk_repeating_pump(
     pump_row = keyword[pump_rank]
     print(f"\ncode={keyword[code_rank].matched_terms} terms, pump={pump_row.matched_terms} terms")
 
-    result = HybridRetriever(embedder, repo).retrieve(user_id, E4012, RetrievalConfig(), filters)
-    assert "E-4012" in result.chunks[0].text  # after RRF
+    result = HybridRetriever(embedder, repo, reranker).retrieve(
+        user_id, E4012, RetrievalConfig(), filters
+    )
+    assert "E-4012" in result.chunks[0].text  # after RRF and the real reranker
+    (rerank_stage,) = [st for st in result.trace.stages if st.stage == "rerank"]
+    assert rerank_stage.status == "ok", rerank_stage.reason
 
 
 def test_another_user_gets_nothing_in_any_stage(
     repo: PostgresDocumentRepository,
     embedder: FastEmbedEmbedder,
+    reranker: FastEmbedReranker,
     document: DocumentRecord,
     error_code_document: DocumentRecord,
     user_id: UUID,
 ) -> None:
-    retriever = HybridRetriever(embedder, repo)
+    retriever = HybridRetriever(embedder, repo, reranker)
     other_user = uuid4()
     for question in (ZEPHYR, E4012):
         for filters in (

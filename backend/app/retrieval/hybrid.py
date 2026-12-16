@@ -1,7 +1,8 @@
 """Hybrid retrieval: dense + keyword search in one DB call, merged, cut to the final context.
 
 Pipeline: embed → search (dense, keyword) → merge (RRF, interleave, or dense only) → cut to
-``rerank_candidates`` → top ``final_context_chunks``. Every stage is recorded in the trace.
+``rerank_candidates`` → rerank → top ``final_context_chunks``. Every stage is recorded in the
+trace. If the reranker fails, the merged order is kept and the trace says why.
 """
 
 import logging
@@ -12,8 +13,10 @@ from uuid import UUID
 
 from app.core.config import RetrievalConfig
 from app.core.embedding import Embedder
+from app.core.errors import RerankerBusyError, RerankerLoadError
 from app.core.retrieval import (
     ChunkSearch,
+    Reranker,
     RetrievalFilters,
     RetrievalResult,
     RetrievalTrace,
@@ -23,6 +26,7 @@ from app.core.retrieval import (
     TraceItem,
 )
 from app.retrieval.fusion import interleave, rrf
+from app.retrieval.rerank import rerank
 
 logger = logging.getLogger(__name__)
 
@@ -38,9 +42,10 @@ def sort_keyword(rows: Sequence[ScoredChunk]) -> list[ScoredChunk]:
 
 
 class HybridRetriever:
-    def __init__(self, embedder: Embedder, search: ChunkSearch) -> None:
+    def __init__(self, embedder: Embedder, search: ChunkSearch, reranker: Reranker) -> None:
         self._embedder = embedder
         self._search = search
+        self._reranker = reranker
 
     def retrieve(
         self,
@@ -101,6 +106,36 @@ class HybridRetriever:
         stages.append(_stage("fusion", merged, t, skipped=not config.use_keyword))
 
         t = time.perf_counter()
+        rerank_status = "skipped"
+        if config.use_rerank and merged:
+            reason: Literal["busy", "load_failed", "error"] | None = None
+            try:
+                ranked = rerank(self._reranker, question, [chunks[cid] for cid, _ in merged])
+                merged = [(c.chunk_id, score) for c, score in ranked]
+                rerank_status = "ok"
+            except RerankerBusyError:
+                reason = "busy"
+            except RerankerLoadError:
+                reason = "load_failed"
+            except Exception as exc:  # any model failure: keep the merged order
+                reason = "error"
+                logger.warning("rerank failed: %s", type(exc).__name__)  # type only, no text
+            if reason is not None:
+                rerank_status = f"failed:{reason}"
+                merged = [(cid, None) for cid, _ in merged]
+            stages.append(
+                StageTrace(
+                    stage="rerank",
+                    status="ok" if reason is None else "failed",
+                    reason=reason,
+                    ms=_ms(t),
+                    items=[_item(cid, i, score) for i, (cid, score) in enumerate(merged)],
+                )
+            )
+        else:
+            stages.append(_stage("rerank", merged, t, skipped=True))
+
+        t = time.perf_counter()
         final = merged[: config.final_context_chunks]
         stages.append(_stage("final", final, t))
 
@@ -114,13 +149,15 @@ class HybridRetriever:
         # Counts and timings only: never the question, chunk text or ids.
         logger.info(
             "retrieval mode=%s embed_ms=%.0f search_ms=%.0f dense=%d keyword=%d fused=%d "
-            "final=%d total_ms=%.0f",
+            "rerank=%s rerank_ms=%.0f final=%d total_ms=%.0f",
             mode,
             trace.embed_ms,
             trace.search_ms,
             len(dense),
             len(keyword),
             len(merged),
+            rerank_status,
+            stages[-2].ms or 0.0,
             len(final),
             total_ms,
         )
@@ -134,7 +171,7 @@ def _item(
 
 
 def _stage(
-    name: Literal["fusion", "final"],
+    name: Literal["fusion", "rerank", "final"],
     ranked: list[tuple[UUID, float | None]],
     started: float,
     *,

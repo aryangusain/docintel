@@ -5,6 +5,7 @@ from uuid import UUID
 import pytest
 
 from app.core.config import RetrievalConfig
+from app.core.errors import RerankerBusyError, RerankerLoadError
 from app.core.retrieval import (
     RetrievalFilters,
     RetrievalResult,
@@ -74,6 +75,25 @@ class FakeSearch:
         return self.result
 
 
+class FakeReranker:
+    """Keeps the incoming order by default (descending scores), or scores by text."""
+
+    def __init__(
+        self, scores: dict[str, float] | None = None, fail: Exception | None = None
+    ) -> None:
+        self.scores = scores
+        self.fail = fail
+        self.calls: list[tuple[str, list[str]]] = []
+
+    def score(self, query: str, texts: list[str]) -> list[float]:
+        self.calls.append((query, texts))
+        if self.fail is not None:
+            raise self.fail
+        if self.scores is None:
+            return [-float(i) for i in range(len(texts))]
+        return [self.scores[t] for t in texts]
+
+
 A, B, C, D = (chunk(n) for n in "abcd")
 # Deliberately out of order, as UNION ALL may return them.
 RESULT = SearchResult(
@@ -83,11 +103,15 @@ RESULT = SearchResult(
 
 
 def run(
-    config: RetrievalConfig, result: SearchResult = RESULT, filters: RetrievalFilters = NO_FILTER
+    config: RetrievalConfig,
+    result: SearchResult = RESULT,
+    filters: RetrievalFilters = NO_FILTER,
+    reranker: FakeReranker | None = None,
 ) -> tuple[RetrievalResult, FakeSearch, list[str]]:
     log: list[str] = []
     search = FakeSearch(result, log)
-    out = HybridRetriever(FakeEmbedder(log), search).retrieve(USER, QUESTION, config, filters)
+    retriever = HybridRetriever(FakeEmbedder(log), search, reranker or FakeReranker())
+    out = retriever.retrieve(USER, QUESTION, config, filters)
     return out, search, log
 
 
@@ -172,8 +196,65 @@ def test_log_has_counts_and_timings_only(caplog: pytest.LogCaptureFixture) -> No
         run(RetrievalConfig())
     (line,) = [r.getMessage() for r in caplog.records]
     assert "mode=rrf" in line and "dense=3" in line and "keyword=3" in line and "final=4" in line
+    assert "rerank=ok" in line and "rerank_ms=" in line
     assert QUESTION not in caplog.text and "secret chunk text" not in caplog.text
     assert str(A.chunk_id) not in caplog.text
+
+
+# --- reranking -----------------------------------------------------------------------------
+
+
+def test_rerank_reorders_by_logits_including_negative() -> None:
+    scores = {A.text: -3.0, B.text: 2.5, C.text: -0.5, D.text: -7.25}
+    reranker = FakeReranker(scores)
+    out, _, _ = run(RetrievalConfig(), reranker=reranker)
+    assert [c.chunk_id for c in out.chunks] == [B.chunk_id, C.chunk_id, A.chunk_id, D.chunk_id]
+    stage_ = stage(out, "rerank")
+    assert stage_.status == "ok" and stage_.reason is None and stage_.ms is not None
+    assert [i.score for i in stage_.items] == [2.5, -0.5, -3.0, -7.25]
+    ((query, texts),) = reranker.calls
+    assert query == QUESTION and len(texts) == 4  # the fused candidates, in fused order
+
+
+def test_rerank_sees_only_rerank_candidates() -> None:
+    reranker = FakeReranker()
+    run(RetrievalConfig(rerank_candidates=2, final_context_chunks=2), reranker=reranker)
+    assert len(reranker.calls[0][1]) == 2
+
+
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (RerankerBusyError(), "busy"),
+        (RerankerLoadError(), "load_failed"),
+        (ValueError("secret chunk text in an error"), "error"),
+    ],
+)
+def test_reranker_failure_keeps_the_fused_order(
+    caplog: pytest.LogCaptureFixture, error: Exception, reason: str
+) -> None:
+    with caplog.at_level(logging.INFO, logger="app.retrieval.hybrid"):
+        out, _, _ = run(RetrievalConfig(), reranker=FakeReranker(fail=error))
+        fused, _, _ = run(RetrievalConfig(use_rerank=False))
+    assert [c.chunk_id for c in out.chunks] == [c.chunk_id for c in fused.chunks]
+    stage_ = stage(out, "rerank")
+    assert (stage_.status, stage_.reason) == ("failed", reason)
+    assert all(i.score is None for i in stage_.items)
+    assert f"rerank=failed:{reason}" in caplog.text
+    assert QUESTION not in caplog.text and "secret chunk text" not in caplog.text
+
+
+def test_rerank_off_is_skipped_and_not_called() -> None:
+    reranker = FakeReranker()
+    out, _, _ = run(RetrievalConfig(use_rerank=False), reranker=reranker)
+    assert reranker.calls == []
+    assert stage(out, "rerank").status == "skipped"
+
+
+def test_no_candidates_never_calls_the_reranker() -> None:
+    reranker = FakeReranker(fail=AssertionError("must not be called"))
+    out, _, _ = run(RetrievalConfig(), SearchResult(dense=[], keyword=[]), reranker=reranker)
+    assert out.chunks == [] and stage(out, "rerank").status == "skipped"
 
 
 # --- SQL text and parameters (no database) -------------------------------------------------
