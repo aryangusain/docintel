@@ -73,6 +73,12 @@ npm run dev
 docker compose up --build
 ```
 
+Evaluation checks (by hand):
+- After retrieval-eval changes: `pytest -m integration`.
+- RLS on eval_runs: in the SQL editor, `set role authenticated` with a `request.jwt.claims` sub, then confirm only completed rows are visible.
+- Real Gemini eval runs: the CLI prints the planned calls first and needs the human's OK; a rerun must then show 0 live calls (all from eval/.cache/).
+- An answer run with verdicts missing because of provider errors is incomplete: rerun it from the cache, then mark the incomplete run `failed` in the SQL editor. Never delete a run.
+
 ## UI design rules (frontend)
 - Dark only (`color-scheme: dark`), no theme toggle, no light styles. Tokens live once in `frontend/src/index.css` (`@theme`): bg, surface, raised, text, muted, control, divider, evidence, danger, success, info. Use them; no new hex values in components.
 - Evidence yellow (`evidence`) is ONLY for citations and highlighted source text. Never for brand, buttons, links or focus. Focus ring is `info`; primary buttons are `text` on `bg`.
@@ -96,6 +102,9 @@ docker compose up --build
 - Dependencies: after adding a package, update `backend/requirements.txt` (pinned) or `frontend/package.json` AND the lockfile, so CI (`npm ci`, `pip install -r`) works on Linux.
 - Tests accompany every new module. Mock Gemini in unit tests; never call real LLM APIs in CI.
 - CI must stay green: ruff, pytest (unit), eslint, prettier, vitest, build.
+- Golden results are reported, never tuned on: never change a config value, prompt or threshold because of golden results.
+- Eval runs from EC2 are the official numbers; local runs are labeled "local, not official" and never quoted as official.
+- `app/evaluation/` imports only `core/`. All wiring of the real retriever, answer_events, parser and indexer lives in `scripts/run_eval.py`, a composition root like `app/main.py`.
 
 ## Workflow
 - Work one phase at a time (see `docs/SPEC.md`, Phases 1-5). Do not start a later phase early. Current branch per phase, e.g. `phase-1-basic-rag`.

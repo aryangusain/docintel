@@ -179,13 +179,14 @@ describe('evaluation dashboard', () => {
     const [retrieval, answer] = screen
       .getAllByText(/^(Retrieval|Answer) run$/, { selector: 'p' })
       .map((p) => p.parentElement!)
-    expect(retrieval).toHaveTextContent('Questions31')
+    expect(retrieval).toHaveTextContent('Answerable questions31')
     expect(retrieval).toHaveTextContent('Local, not official')
     expect(retrieval).toHaveTextContent('abcdef1 uncommitted changes')
     expect(retrieval).toHaveTextContent('aaaa1111bbbb')
     expect(retrieval).toHaveTextContent('embed-model · rerank-model')
     expect(retrieval).toHaveTextContent('2026-12-15 10:20 UTC')
     expect(answer).toHaveTextContent('Questions47')
+    expect(answer).not.toHaveTextContent('Answerable')
     expect(answer).toHaveTextContent('EC2')
     expect(answer).not.toHaveTextContent('uncommitted')
     expect(answer).toHaveTextContent('embed-model · rerank-model · answer-model-x')
@@ -318,7 +319,7 @@ describe('evaluation dashboard', () => {
     )
   })
 
-  it('switches runs with the picker and shows a 404 as an error', async () => {
+  it('clears a failed load when another run is picked successfully', async () => {
     lists.retrieval = [retrievalRun('r2'), retrievalRun()]
     runs.r1 = retrievalRun('r1', { question_count: 29 })
     renderPage()
@@ -326,8 +327,10 @@ describe('evaluation dashboard', () => {
     fireEvent.change(screen.getByLabelText('Retrieval run'), { target: { value: 'r1' } })
     await waitFor(() =>
       expect(screen.getByText('Retrieval run', { selector: 'p' }).parentElement).toHaveTextContent(
-        'Questions29',
+        'Answerable questions29',
       ),
     )
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByText('Evaluation run not found.')).not.toBeInTheDocument()
   })
 })

@@ -123,7 +123,11 @@ function RunHeader({ run, title }: { run: Run; title: string }) {
     ...(run.kind === 'answer' ? [run.llm_model ?? MISSING] : []),
   ]
   const items: [string, ReactNode][] = [
-    ['Questions', <span className="data">{count(run.question_count)}</span>],
+    [
+      // A retrieval run counts only the answerable questions (unanswerable ones are excluded).
+      run.kind === 'retrieval' ? 'Answerable questions' : 'Questions',
+      <span className="data">{count(run.question_count)}</span>,
+    ],
     ['Environment', local ? 'Local, not official' : run.environment === 'ec2' ? 'EC2' : MISSING],
     ['Date', <span className="data">{fmtDate(run.created_at)}</span>],
     [
@@ -555,6 +559,11 @@ export function EvaluationPage() {
     return () => controller.abort()
   }, [picked])
 
+  function pick(kind: RunKind, id: string) {
+    setError(null) // an earlier failed load must not stay on screen next to the new run
+    setPicked((p) => ({ ...p, [kind]: id }))
+  }
+
   const retrieval = runs.retrieval?.id === picked.retrieval ? runs.retrieval : null
   const answer = runs.answer?.id === picked.answer ? runs.answer : null
   const empty = lists && lists.retrieval.length === 0 && lists.answer.length === 0
@@ -587,13 +596,13 @@ export function EvaluationPage() {
               kind="retrieval"
               runs={lists.retrieval}
               value={picked.retrieval}
-              onChange={(id) => setPicked((p) => ({ ...p, retrieval: id }))}
+              onChange={(id) => pick('retrieval', id)}
             />
             <Picker
               kind="answer"
               runs={lists.answer}
               value={picked.answer}
-              onChange={(id) => setPicked((p) => ({ ...p, answer: id }))}
+              onChange={(id) => pick('answer', id)}
             />
           </div>
           {mismatch && (

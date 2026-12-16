@@ -1,4 +1,5 @@
 import { ChartColumn, FileText, FlaskConical, LogOut, MessageSquare } from 'lucide-react'
+import { lazy, Suspense } from 'react'
 import { BrowserRouter, Navigate, NavLink, Outlet, Route, Routes, useMatch } from 'react-router-dom'
 import { AuthProvider } from './auth/AuthProvider'
 import { useAuth, type AuthUser } from './auth/context'
@@ -7,10 +8,14 @@ import { SHELL_INSET, Wordmark } from './components/Wordmark'
 import { ChatPage } from './chat/ChatPage'
 import { ChatProvider } from './chat/ChatProvider'
 import { DocumentsPage } from './documents/DocumentsPage'
-import { EvaluationPage } from './evaluation/EvaluationPage'
 import { LandingPage } from './landing/LandingPage'
 import { PlaygroundPage } from './playground/PlaygroundPage'
 import { supabase } from './lib/supabase'
+
+// Lazy: recharts is loaded only when the Evaluation page is opened.
+const EvaluationPage = lazy(() =>
+  import('./evaluation/EvaluationPage').then((m) => ({ default: m.EvaluationPage })),
+)
 
 function Loading() {
   return (
@@ -111,7 +116,14 @@ export function AppRoutes() {
         <Route path="/documents" element={<DocumentsPage />} />
         <Route path="/chat" element={<ChatPage />} />
         <Route path="/playground" element={<PlaygroundPage />} />
-        <Route path="/evaluation" element={<EvaluationPage />} />
+        <Route
+          path="/evaluation"
+          element={
+            <Suspense fallback={<Loading />}>
+              <EvaluationPage />
+            </Suspense>
+          }
+        />
       </Route>
       <Route path="*" element={<Navigate to="/documents" replace />} />
     </Routes>
