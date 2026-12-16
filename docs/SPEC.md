@@ -54,7 +54,7 @@ Max file 5 MB. Max PDF 50 pages. Max 10 docs/user. Chunk 512 tokens, overlap 64.
 | Keyword search | PostgreSQL FTS (`tsvector`, GIN, `ts_rank_cd`) |
 | Fusion | Custom RRF in plain Python |
 | Reranking | MiniLM cross-encoder (`ms-marco-MiniLM-L-6-v2`) via FastEmbed |
-| Orchestration | LlamaIndex for node/document objects and LLM wrapper only; retrieval logic custom |
+| Orchestration | LlamaIndex for node/document objects only; retrieval logic custom; Gemini called directly via `google-genai` |
 | LLM | Gemini Flash-Lite tier via Gemini API (default `gemini-3.5-flash-lite`, model name in env var) |
 | Streaming | SSE (`StreamingResponse`) |
 | Rate limits | `slowapi` plus a usage table in Postgres |

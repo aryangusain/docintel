@@ -31,7 +31,7 @@ backend/app/
   embedding/   # FastEmbed model + tokenizer (implements core Embedder; shared by ingestion and retrieval)
 backend/tests/{unit,integration}/
 frontend/src/  # pages: auth, library, chat, playground, evaluation; src/test/ for test setup
-eval/          # golden_dataset.json, sample_corpus/
+eval/          # golden_dataset.jsonl, sample_corpus/
 docs/          # SPEC.md, architecture, deployment, eval report
 ```
 
@@ -50,7 +50,7 @@ Max file 5 MB, max PDF 50 pages, max 10 docs/user, chunk 512 tokens, overlap 64,
 4. Never fabricate citations or eval results. Every cited chunk ID must exist in the supplied context (validated in code). Dashboard reads only saved eval results from the DB.
 5. Abstain when reranker scores fall below the threshold or context is insufficient.
 6. External calls (Gemini, Supabase) always have timeouts and bounded retries.
-7. Do not generate or edit `eval/golden_dataset.json`. It is written and verified by the human.
+7. Do not generate or edit `eval/golden_dataset.jsonl`. It is written and verified by the human.
 8. Do not overengineer. No new frameworks, queues or caches unless asked.
 9. These rules and `docs/SPEC.md` override any "minimal code" preference (e.g. PonyTail). Never trim validation, access control, citation checking or injection defense.
 
@@ -61,7 +61,7 @@ ruff check . && ruff format --check .
 pytest                         # unit only (integration is deselected by default)
 pytest -m integration          # needs Supabase test project
 pytest -m gemini               # real Gemini call, spends quota (never in CI)
-uvicorn app.main:app --reload
+uvicorn app.main:app           # no --reload: a restart marks indexing documents as failed
 
 # frontend (run from frontend/)
 npm run lint && npm run format:check
