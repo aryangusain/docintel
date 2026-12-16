@@ -342,7 +342,7 @@ def test_score_at_or_above_threshold_or_missing_calls_the_llm(
     "script",
     [
         [ABSTAIN_MARKER, StreamEnd(False)],
-        ["NO_ANS", "WER_IN", "_SOURCES", StreamEnd(False)],
+        ["- noANS", "WERin", "SOURCES", StreamEnd(False)],
         [ABSTAIN_MARKER + " but the pump [1]", "never read", StreamEnd(False)],
     ],
 )
@@ -360,13 +360,13 @@ def test_marker_at_the_start_is_insufficient_and_never_reaches_the_client(
             {"citations": [], "abstain": "insufficient", "unsupported": False, "truncated": False},
         ),
     ]
-    assert ABSTAIN_MARKER not in resp.text and "NO_ANS" not in resp.text
+    assert "noans" not in resp.text.lower()
     assert env.llm.closed  # the stream was closed, not drained
     assert "outcome=insufficient" in caplog.text
 
 
 def test_marker_in_the_middle_is_cut_out(client: TestClient, env: Env) -> None:
-    env.llm.script = ["Every 37 days [1]. NO_ANSWER_", "IN_SOURCES", StreamEnd(False)]
+    env.llm.script = ["Every 37 days [1]. NOANSWER", "insources", StreamEnd(False)]
     resp = ask(client)
     got = events(resp)
     assert ABSTAIN_MARKER not in resp.text

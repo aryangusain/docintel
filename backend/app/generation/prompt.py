@@ -11,7 +11,7 @@ from app.core.retrieval import RetrievedChunk
 
 # The model's whole reply when the sources do not answer the question (abstention layer 2).
 # The output guard never lets it reach the client (app.generation.guard).
-ABSTAIN_MARKER = "NO_ANSWER_IN_SOURCES"
+ABSTAIN_MARKER = "NOANSWERINSOURCES"  # no underscores: models escape them in Markdown
 
 _SYSTEM_TEMPLATE = """\
 You answer the user's question using only the numbered sources in the user message.
