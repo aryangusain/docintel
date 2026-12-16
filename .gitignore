@@ -32,3 +32,5 @@ tmp/
 # Eval corpus documents: listed with hashes in eval/sample_corpus/README.md, never committed
 eval/sample_corpus/*
 !eval/sample_corpus/README.md
+# Eval run fallbacks and answer cache (Phase 4)
+eval/.cache/
