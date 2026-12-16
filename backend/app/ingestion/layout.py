@@ -14,10 +14,15 @@ A region is two columns when each side has prose: at least 3 rows, half of them 
 the side's width). It is then read left column first, then right. Anything else, such as
 full-width titles, one-column text and tables, is read row by row.
 
+Only horizontal lines take part. Other lines (margin stamps, diagonal watermarks) follow the
+page text, one per line. A page with more non-horizontal than horizontal characters (a rotated
+landscape page) has no usable reading order from positions: PyMuPDF's plain text is used.
+
 Work is O(n log n) in the number of spans, whatever the page contains.
 """
 
 import re
+import statistics
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -28,6 +33,8 @@ GUTTER_ZONE = (0.3, 0.7)  # where a gutter may lie, as fractions of the page's t
 MAX_ROW_GAP = 1.0  # blank space between rows of one region, in heights of the upper row
 LONG_ROW = 0.6  # of the side's width
 MIN_PROSE_ROWS = 3
+HORIZONTAL = 0.99  # a line's dir[0] (cosine of its angle) above this is horizontal
+TALL = 2.0  # spans taller than this many median span heights form rows of their own
 
 _SPACES = re.compile(r"[ \t ]{2,}")
 
@@ -45,16 +52,28 @@ class Span:
     size: float  # font size, for the space-between-spans test
 
 
-def page_spans(page: pymupdf.Page) -> list[Span]:
-    """Non-blank text spans of a page. Call with PYMUPDF_LOCK held."""
-    out = []
+def read_page(page: pymupdf.Page) -> str:
+    """The page's text in reading order. Call with PYMUPDF_LOCK held."""
+    spans: list[Span] = []
+    other: list[str] = []
+    horizontal_chars = other_chars = 0
     for block in page.get_text("dict", flags=pymupdf.TEXTFLAGS_TEXT)["blocks"]:
         for line in block.get("lines", ()):
-            for s in line["spans"]:
-                if s["text"].strip():
+            parts = [s for s in line["spans"] if s["text"].strip()]
+            if not parts:
+                continue
+            if line["dir"][0] > HORIZONTAL:
+                for s in parts:
                     x0, y0, x1, y1 = s["bbox"]
-                    out.append(Span(x0, y0, x1, y1, s["text"], s["size"] or 1.0))
-    return out
+                    spans.append(Span(x0, y0, x1, y1, s["text"], s["size"] or 1.0))
+                    horizontal_chars += len(s["text"])
+            else:
+                text = _SPACES.sub(" ", "".join(s["text"] for s in line["spans"])).strip()
+                other.append(text)
+                other_chars += len(text)
+    if other_chars > horizontal_chars:
+        return page.get_text()
+    return "\n".join(t for t in (page_text(spans), *other) if t)
 
 
 def page_text(spans: Sequence[Span]) -> str:
@@ -136,9 +155,22 @@ def _widest(gaps: list[Gap]) -> Gap | None:
 def _rows(spans: Sequence[Span]) -> list[Row]:
     """Spans grouped into visual rows (top to bottom), each sorted left to right.
 
-    A span joins the current row when it overlaps the row's height by half of the smaller of
-    the two, so a raised or smaller span stays on its line.
+    Tall spans (a large first letter, a big title among body text) are grouped apart from
+    normal ones: one tall span overlaps several normal lines and would merge them into one row.
     """
+    if not spans:
+        return []
+    median = statistics.median(s.y1 - s.y0 for s in spans)
+    tall = [s for s in spans if s.y1 - s.y0 > TALL * median]
+    normal = [s for s in spans if s.y1 - s.y0 <= TALL * median]
+    rows = _group(normal) + _group(tall)
+    rows.sort(key=lambda row: min(s.y0 for s in row))
+    return rows
+
+
+def _group(spans: Sequence[Span]) -> list[Row]:
+    """A span joins the current row when it overlaps the row's height by half of the smaller of
+    the two, so a raised or smaller span stays on its line."""
     rows: list[Row] = []
     top = bottom = 0.0
     for s in sorted(spans, key=lambda s: ((s.y0 + s.y1) / 2, s.x0)):

@@ -16,7 +16,7 @@ from docx.table import Table
 from docx.text.paragraph import Paragraph
 
 from app.core.errors import InvalidDocumentError, UnsupportedFileTypeError
-from app.ingestion.layout import page_spans, page_text
+from app.ingestion.layout import read_page
 from app.ingestion.pdf import PYMUPDF_LOCK
 from app.ingestion.validate import DOCX_LOCK, MIME_TYPES, decode_text
 
@@ -113,7 +113,7 @@ def _parse_pdf(data: bytes) -> ParsedDocument:
         try:
             # Reading order from span positions (see app.ingestion.layout), page by page so the
             # budget stops a huge file early.
-            pages = [budget.take(page_text(page_spans(page))) for page in doc]
+            pages = [budget.take(read_page(page)) for page in doc]
             title = (doc.metadata or {}).get("title")
         finally:
             doc.close()

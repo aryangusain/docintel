@@ -134,6 +134,83 @@ def test_pdf_columns_above_a_table_are_read_by_column_and_the_table_by_row() -> 
     assert text.endswith("Quarterly scorecard\nProduct Planned Actual\nAtlas A20 720 746")
 
 
+BODY = [f"Line {w} of the body text sits here" for w in ("one", "two", "three", "four", "five")]
+
+
+def body(page: pymupdf.Page, x: float = 60, top: float = 100) -> None:
+    for i, line in enumerate(BODY):
+        page.insert_text((x, top + 16 * i), line, fontsize=11)
+
+
+def lines_of(draw: Callable[[pymupdf.Page], None]) -> list[str]:
+    return parse_document(pdf_bytes(draw), PDF).text.split("\n")
+
+
+def test_pdf_vertical_margin_text_follows_one_column_text() -> None:
+    def draw(page: pymupdf.Page) -> None:
+        body(page)
+        page.insert_text((25, 300), "RECEIVED 12 DEC", fontsize=9, rotate=90)
+
+    assert lines_of(draw) == [*BODY, "RECEIVED 12 DEC"]
+
+
+def test_pdf_vertical_margin_text_follows_two_columns() -> None:
+    def draw(page: pymupdf.Page) -> None:
+        two_columns(page)
+        page.insert_text((25, 500), "RECEIVED 12 DEC", fontsize=9, rotate=90)
+
+    lines = lines_of(draw)
+    assert lines[0].startswith("LEFTSTART") and lines[-1] == "RECEIVED 12 DEC"
+    text = "\n".join(lines)
+    assert text.index("LEFTEND") < text.index("RIGHTSTART") < text.index("RIGHTEND")
+
+
+def test_pdf_large_first_letter_does_not_merge_the_lines_it_overlaps() -> None:
+    def draw(page: pymupdf.Page) -> None:
+        page.insert_text((60, 132), "W", fontsize=44)  # about three body lines high
+        body(page, x=100)
+
+    lines = lines_of(draw)
+    assert "W" in lines
+    assert [line for line in lines if line != "W"] == BODY
+
+
+def test_pdf_diagonal_watermark_follows_the_page_text() -> None:
+    def draw(page: pymupdf.Page) -> None:
+        body(page)
+        at = pymupdf.Point(150, 400)
+        page.insert_text(at, "DRAFT COPY", fontsize=40, morph=(at, pymupdf.Matrix(45)))
+
+    assert lines_of(draw) == [*BODY, "DRAFT COPY"]
+
+
+def sideways(page: pymupdf.Page) -> None:
+    for i, line in enumerate(BODY):
+        page.insert_text((100 + 16 * i, 500), line, fontsize=11, rotate=90)
+
+
+def test_pdf_page_with_rotate_90_keeps_its_lines_in_order() -> None:
+    def draw(page: pymupdf.Page) -> None:
+        sideways(page)
+        page.set_rotation(90)
+
+    assert lines_of(draw) == BODY
+
+
+def test_pdf_sideways_text_on_an_unrotated_page_keeps_its_lines_in_order() -> None:
+    assert lines_of(sideways) == BODY
+
+
+def test_pdf_large_title_in_two_spans_stays_one_line_above_the_body() -> None:
+    def draw(page: pymupdf.Page) -> None:
+        page.insert_text((60, 70), "Disaster", fontsize=30)
+        x = 60 + pymupdf.get_text_length("Disaster ", fontsize=30)
+        page.insert_text((x, 70), "Recovery", fontsize=30, fontname="hebo")
+        body(page)
+
+    assert lines_of(draw) == ["Disaster Recovery", *BODY]
+
+
 def test_pdf_latin_ligatures_become_letters_and_other_symbols_stay() -> None:
     def draw(page: pymupdf.Page) -> None:
         page.insert_font(fontname="F0", fontbuffer=pymupdf.Font("cjk").buffer)  # has the glyphs
