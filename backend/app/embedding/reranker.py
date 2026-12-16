@@ -7,6 +7,7 @@ gets RerankerBusyError and uses the previous order. The model loads lazily, insi
 RerankerLoadError for ``retry_seconds``, so a broken download does not slow every question.
 """
 
+import logging
 import math
 import threading
 import time
@@ -14,6 +15,8 @@ from collections.abc import Callable, Iterable
 from typing import Protocol
 
 from app.core.errors import RerankerBusyError, RerankerLoadError
+
+logger = logging.getLogger(__name__)
 
 TURN_TIMEOUT_SECONDS = 3.0
 RETRY_SECONDS = 60.0
@@ -83,6 +86,8 @@ class FastEmbedReranker:
                 self._model = self._load(self._model_name, self._threads)
             except Exception as exc:
                 self._failed_at = self._clock()
+                # Once per load attempt (backoff calls do not reach here); type only, no message.
+                logger.warning("reranker load failed: %s", type(exc).__name__)
                 raise RerankerLoadError() from exc
             self._failed_at = None
         return self._model

@@ -75,7 +75,26 @@ def test_with_overrides_rejects_invalid(overrides: dict[str, int]) -> None:
 
 def test_stage_switches_default_on() -> None:
     cfg = RetrievalConfig()
-    assert (cfg.use_keyword, cfg.use_rrf) == (True, True)
+    assert (cfg.use_keyword, cfg.use_rrf, cfg.use_rerank, cfg.use_dedup) == (True,) * 4
+    assert cfg.context_token_budget == 3000
+
+
+@pytest.mark.parametrize(
+    ("field", "highest"),
+    [
+        ("dense_candidates", 100),
+        ("keyword_candidates", 100),
+        ("rerank_candidates", 30),
+        ("final_context_chunks", 20),
+        ("rrf_k", 1000),
+        ("context_token_budget", 8000),
+    ],
+)
+def test_strict_upper_bounds(field: str, highest: int) -> None:
+    big = {"dense_candidates": 100, "keyword_candidates": 100, "rerank_candidates": 30}
+    assert getattr(RetrievalConfig().with_overrides(**{**big, field: highest}), field) == highest
+    with pytest.raises(ValidationError):
+        RetrievalConfig().with_overrides(**{**big, field: highest + 1})
 
 
 def test_rrf_without_keyword_is_rejected() -> None:

@@ -20,18 +20,23 @@ class RetrievalConfig(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    dense_candidates: int = Field(default=20, gt=0)
-    keyword_candidates: int = Field(default=20, gt=0)
-    rerank_candidates: int = Field(default=15, gt=0)
-    final_context_chunks: int = Field(default=5, gt=0)
-    rrf_k: int = Field(default=60, gt=0)
+    # Upper bounds are strict because requests may override these values.
+    dense_candidates: int = Field(default=20, gt=0, le=100)
+    keyword_candidates: int = Field(default=20, gt=0, le=100)
+    # Reranking 15 takes ~1.4 s and other callers wait at most 3 s for their turn.
+    rerank_candidates: int = Field(default=15, gt=0, le=30)
+    final_context_chunks: int = Field(default=5, gt=0, le=20)
+    rrf_k: int = Field(default=60, gt=0, le=1000)
+    # Embedding-model tokens of the final context. Never trims at the defaults (5 x <= 510).
+    context_token_budget: int = Field(default=3000, gt=0, le=8000)
     # Cross-encoder logits can be negative, so this is intentionally unbounded.
     abstain_score_threshold: float = 0.0
-    # Stage switches, so Phase 4 can compare dense, +keyword, +RRF, +rerank. Keyword without RRF
-    # merges the two lists by interleaving ranks (dense 1, keyword 1, dense 2, ...).
+    # Stage switches, so Phase 4 can compare dense, +keyword, +RRF, +rerank, +dedup. Keyword
+    # without RRF merges the two lists by interleaving ranks (dense 1, keyword 1, dense 2, ...).
     use_keyword: bool = True
     use_rrf: bool = True
     use_rerank: bool = True
+    use_dedup: bool = True
 
     @model_validator(mode="after")
     def _check_stage_sizes(self) -> Self:
@@ -120,6 +125,7 @@ class Settings(BaseSettings):
     rerank_candidates: int = _RETRIEVAL_DEFAULTS.rerank_candidates
     final_context_chunks: int = _RETRIEVAL_DEFAULTS.final_context_chunks
     rrf_k: int = _RETRIEVAL_DEFAULTS.rrf_k
+    context_token_budget: int = _RETRIEVAL_DEFAULTS.context_token_budget
     abstain_score_threshold: float = _RETRIEVAL_DEFAULTS.abstain_score_threshold
 
     # Rate limits and quotas
@@ -143,6 +149,7 @@ class Settings(BaseSettings):
             rerank_candidates=self.rerank_candidates,
             final_context_chunks=self.final_context_chunks,
             rrf_k=self.rrf_k,
+            context_token_budget=self.context_token_budget,
             abstain_score_threshold=self.abstain_score_threshold,
         )
 

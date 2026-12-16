@@ -204,6 +204,65 @@ def test_retrieval_uses_the_token_user_and_config(client: TestClient, env: Env) 
     assert env.usage.calls == [(USER_A, 7)]
 
 
+def test_overrides_and_file_types_reach_the_retriever(client: TestClient, env: Env) -> None:
+    overrides = {"rerank_candidates": 30, "final_context_chunks": 8, "use_dedup": False}
+    events(ask(client, retrieval=overrides, file_types=["pdf", "txt"]))
+    ((user_id, _, config, filters),) = env.retriever.calls
+    assert user_id == USER_A
+    assert config == env.settings.retrieval_defaults().with_overrides(**overrides)
+    assert filters == RetrievalFilters(file_types=["pdf", "txt"])
+
+
+def test_null_overrides_mean_defaults(client: TestClient, env: Env) -> None:
+    events(ask(client, retrieval={"rrf_k": None}))
+    assert env.retriever.calls[0][2] == env.settings.retrieval_defaults()
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"retrieval": {"rerank_candidates": 31}},  # over the bound
+        {"retrieval": {"dense_candidates": 0}},
+        {"retrieval": {"use_keyword": False}},  # rrf still on: rejected combination
+        {"retrieval": {"final_context_chunks": 16}},  # > rerank_candidates
+        {"retrieval": {"rrf_k": "60"}},  # strict: no strings for ints
+        {"retrieval": {"use_rerank": 1}},  # strict: no ints for bools
+        {"retrieval": {"user_id": str(uuid.uuid4())}},
+        {"retrieval": {"status": "failed"}},
+        {"retrieval": {"abstain_score_threshold": -99.0}},
+        {"retrieval": {"unknown": 1}},
+        {"file_types": ["exe"]},
+        {"file_types": []},
+    ],
+)
+def test_invalid_overrides_are_422_before_quota(
+    client: TestClient, env: Env, body: dict[str, Any]
+) -> None:
+    assert ask(client, **body).status_code == 422
+    assert env.usage.calls == [] and env.retriever.calls == []
+
+
+@pytest.mark.parametrize(
+    "retrieval",
+    [
+        {"final_context_chunks": 987654},  # field bound
+        {"dense_candidates": 5, "keyword_candidates": 5, "rerank_candidates": 13, "rrf_k": 987},
+        {"use_keyword": False, "rrf_k": 987654},  # model-level rule
+        {"rrf_k": "987654"},  # type error
+    ],
+)
+def test_override_422_never_echoes_submitted_values(
+    client: TestClient, env: Env, retrieval: dict[str, Any]
+) -> None:
+    resp = ask(client, retrieval=retrieval)
+    assert resp.status_code == 422
+    assert "987" not in resp.text and "13" not in resp.text
+    for err in resp.json()["detail"]:
+        assert set(err) == {"loc", "msg", "type"}
+        assert err["loc"][:2] == ["body", "retrieval"]
+    assert env.usage.calls == []
+
+
 def test_quota_exceeded_is_429_before_retrieval_and_llm(client: TestClient, env: Env) -> None:
     env.usage.allow = False
     resp = ask(client)

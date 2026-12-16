@@ -20,11 +20,20 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    ValidationError,
+    field_validator,
+)
 
 from app.api.auth import AuthenticatedUser, get_current_user
-from app.core.config import Settings, get_settings
+from app.core.config import RetrievalConfig, Settings, get_settings
+from app.core.documents import FileType
 from app.core.errors import QuotaExceededError, RepositoryUnavailableError
 from app.core.llm import LLM
 from app.core.retrieval import RetrievalFilters, Retriever
@@ -41,13 +50,36 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["query"])
 
 
+class RetrievalOverrides(BaseModel):
+    """Per-request retrieval parameters. Bounds and combination rules live in RetrievalConfig.
+
+    user_id, the 'ready' status and the abstention threshold are not fields, so extra="forbid"
+    rejects them. strict: no "5" for 5, no 1 for true.
+    """
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    dense_candidates: int | None = None
+    keyword_candidates: int | None = None
+    rerank_candidates: int | None = None
+    final_context_chunks: int | None = None
+    rrf_k: int | None = None
+    context_token_budget: int | None = None
+    use_keyword: bool | None = None
+    use_rrf: bool | None = None
+    use_rerank: bool | None = None
+    use_dedup: bool | None = None
+
+
 class QueryRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")  # no client-supplied user_id or config
+    model_config = ConfigDict(extra="forbid")  # no client-supplied user_id
 
     question: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_QUESTION_CHARS)
     ]
     document_ids: list[UUID] | None = Field(default=None, min_length=1, max_length=MAX_DOCUMENT_IDS)
+    file_types: list[FileType] | None = Field(default=None, min_length=1, max_length=3)
+    retrieval: RetrievalOverrides | None = None
 
     @field_validator("question")
     @classmethod
@@ -56,6 +88,25 @@ class QueryRequest(BaseModel):
         if "\x00" in question:
             raise ValueError("question must not contain NUL characters")
         return question
+
+
+def retrieval_config(settings: Settings, overrides: RetrievalOverrides | None) -> RetrievalConfig:
+    """The env defaults with the request's overrides, fully re-validated.
+
+    Raises RequestValidationError (422). Its errors carry loc, msg and type only, and the
+    error handler sends no input or ctx, so no submitted value is echoed.
+    """
+    defaults = settings.retrieval_defaults()
+    if overrides is None:
+        return defaults
+    try:
+        return defaults.with_overrides(**overrides.model_dump(exclude_none=True))
+    except ValidationError as exc:
+        errors = [
+            {"loc": ("body", "retrieval", *err["loc"]), "msg": err["msg"], "type": err["type"]}
+            for err in exc.errors(include_url=False, include_context=False, include_input=False)
+        ]
+        raise RequestValidationError(errors) from None
 
 
 def get_retriever(request: Request) -> Retriever:
@@ -88,6 +139,7 @@ async def query(
     usage: Annotated[UsageRepository, Depends(get_usage_repository)],
     llm: Annotated[LLM, Depends(get_llm)],
 ) -> StreamingResponse:
+    config = retrieval_config(settings, body.retrieval)  # an invalid one costs no quota
     start = time.perf_counter()
     # Before any retrieval or LLM work. Counted even if no chunks match (decision 2).
     allowed = await asyncio.to_thread(usage.consume_query, user.user_id, settings.daily_query_quota)
@@ -99,8 +151,8 @@ async def query(
         retriever.retrieve,
         user.user_id,  # always from the token, never from the request
         body.question,
-        settings.retrieval_defaults(),
-        RetrievalFilters(document_ids=body.document_ids),
+        config,
+        RetrievalFilters(document_ids=body.document_ids, file_types=body.file_types),
     )
     chunks = result.chunks  # the trace stays server-side
     retrieval_ms = (time.perf_counter() - start) * 1000

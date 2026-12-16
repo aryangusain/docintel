@@ -9,6 +9,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from app.core.config import RetrievalConfig
+from app.core.documents import FileType
 
 
 class RetrievedChunk(BaseModel):
@@ -48,6 +49,7 @@ class RetrievalFilters(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     document_ids: list[UUID] | None = None  # ids the user does not own match nothing
+    file_types: list[FileType] | None = None
 
 
 class ChunkSearch(Protocol):
@@ -90,7 +92,7 @@ class TraceItem(BaseModel):
 class StageTrace(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    stage: Literal["dense", "keyword", "fusion", "rerank", "final"]
+    stage: Literal["dense", "keyword", "fusion", "rerank", "dedup", "final", "budget"]
     status: Literal["ok", "skipped", "failed"]
     ms: float | None  # None: timed together in RetrievalTrace.search_ms (one SQL statement)
     items: list[TraceItem]

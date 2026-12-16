@@ -1,8 +1,9 @@
 """Hybrid retrieval: dense + keyword search in one DB call, merged, cut to the final context.
 
 Pipeline: embed → search (dense, keyword) → merge (RRF, interleave, or dense only) → cut to
-``rerank_candidates`` → rerank → top ``final_context_chunks``. Every stage is recorded in the
-trace. If the reranker fails, the merged order is kept and the trace says why.
+``rerank_candidates`` → rerank → dedup → top ``final_context_chunks`` → token budget. Every
+stage is recorded in the trace. If the reranker fails, the merged order is kept and the trace
+says why.
 """
 
 import logging
@@ -25,6 +26,7 @@ from app.core.retrieval import (
     StageTrace,
     TraceItem,
 )
+from app.retrieval.context import apply_budget, dedup
 from app.retrieval.fusion import interleave, rrf
 from app.retrieval.rerank import rerank
 
@@ -135,9 +137,26 @@ class HybridRetriever:
         else:
             stages.append(_stage("rerank", merged, t, skipped=True))
 
+        rerank_ms = stages[-1].ms or 0.0
+
         t = time.perf_counter()
-        final = merged[: config.final_context_chunks]
-        stages.append(_stage("final", final, t))
+        if config.use_dedup:
+            kept = {c.chunk_id for c in dedup([chunks[cid] for cid, _ in merged])}
+            deduped = [(cid, score) for cid, score in merged if cid in kept]
+        else:
+            deduped = merged
+        stages.append(_stage("dedup", deduped, t, skipped=not config.use_dedup))
+        dedup_ms = stages[-1].ms or 0.0
+
+        t = time.perf_counter()
+        top = deduped[: config.final_context_chunks]
+        stages.append(_stage("final", top, t))
+
+        t = time.perf_counter()
+        fitting = apply_budget([chunks[cid] for cid, _ in top], config.context_token_budget)
+        final = top[: len(fitting)]  # a prefix: whole chunks dropped from the bottom
+        stages.append(_stage("budget", final, t))
+        budget_ms = stages[-1].ms or 0.0
 
         total_ms = _ms(start)
         trace = RetrievalTrace(
@@ -149,7 +168,8 @@ class HybridRetriever:
         # Counts and timings only: never the question, chunk text or ids.
         logger.info(
             "retrieval mode=%s embed_ms=%.0f search_ms=%.0f dense=%d keyword=%d fused=%d "
-            "rerank=%s rerank_ms=%.0f final=%d total_ms=%.0f",
+            "rerank=%s rerank_ms=%.0f dedup_dropped=%d dedup_ms=%.1f budget_dropped=%d "
+            "budget_ms=%.1f final=%d total_ms=%.0f",
             mode,
             trace.embed_ms,
             trace.search_ms,
@@ -157,7 +177,11 @@ class HybridRetriever:
             len(keyword),
             len(merged),
             rerank_status,
-            stages[-2].ms or 0.0,
+            rerank_ms,
+            len(merged) - len(deduped),
+            dedup_ms,
+            len(top) - len(final),
+            budget_ms,
             len(final),
             total_ms,
         )
@@ -171,7 +195,7 @@ def _item(
 
 
 def _stage(
-    name: Literal["fusion", "rerank", "final"],
+    name: Literal["fusion", "rerank", "dedup", "final", "budget"],
     ranked: list[tuple[UUID, float | None]],
     started: float,
     *,

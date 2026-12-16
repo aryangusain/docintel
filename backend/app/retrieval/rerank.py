@@ -2,11 +2,12 @@
 
 Known limitation: FastEmbed truncates ``[CLS] question [SEP] chunk [SEP]`` to 512 tokens from
 the chunk's end, so a long chunk's tail does not count toward its score (Gemini still receives
-the whole chunk). Measured on a 46-chunk corpus with NO full-size chunks: 0% of chunks lose text
-for 10- and 25-token questions; 6.5% (60 tokens) and 50% (120 tokens) lose text that the next
-chunk does not repeat, all of them a page's or section's last chunk. Dense documents with
-510-token chunks lose about question+1 tokens per section-final chunk even for short questions.
-Fix if measured on such a corpus: score a head and a tail window and take the max.
+the whole chunk). Measured on 234 chunks from 7 documents, 67 of them full-size (>= 480 of 510
+tokens; 3 dense PDFs added after a first run that had none). Chunks losing text that the next
+chunk does NOT repeat, as a share of all chunks: 1.7% for 10-token questions, 3.8% for 25,
+8.1% for 60 and 47% for 120 (beyond ~60 tokens the 64-token overlap no longer covers the loss).
+Up to 25 tokens, every unrepeated loss is a page's or section's last chunk. Fix if this matters
+(e.g. long questions): score a head and a tail window and take the max.
 """
 
 from collections.abc import Sequence

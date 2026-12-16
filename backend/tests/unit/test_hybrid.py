@@ -23,7 +23,8 @@ QUESTION = "What does error E-4012 mean?"
 NO_FILTER = RetrievalFilters()
 
 
-def chunk(name: str) -> RetrievedChunk:
+def chunk(name: str, text: str | None = None, tokens: int = 5) -> RetrievedChunk:
+    body = text if text is not None else f"secret chunk text {name}"
     return RetrievedChunk(
         chunk_id=uuid.uuid4(),
         document_id=uuid.uuid4(),
@@ -31,9 +32,9 @@ def chunk(name: str) -> RetrievedChunk:
         page_number=None,
         section=None,
         char_start=0,
-        char_end=len(name),
-        text=f"secret chunk text {name}",
-        token_count=5,
+        char_end=len(body),
+        text=body,
+        token_count=tokens,
     )
 
 
@@ -197,6 +198,8 @@ def test_log_has_counts_and_timings_only(caplog: pytest.LogCaptureFixture) -> No
     (line,) = [r.getMessage() for r in caplog.records]
     assert "mode=rrf" in line and "dense=3" in line and "keyword=3" in line and "final=4" in line
     assert "rerank=ok" in line and "rerank_ms=" in line
+    for field in ("dedup_dropped=0", "dedup_ms=", "budget_dropped=0", "budget_ms="):
+        assert field in line
     assert QUESTION not in caplog.text and "secret chunk text" not in caplog.text
     assert str(A.chunk_id) not in caplog.text
 
@@ -257,6 +260,68 @@ def test_no_candidates_never_calls_the_reranker() -> None:
     assert out.chunks == [] and stage(out, "rerank").status == "skipped"
 
 
+# --- dedup and budget ------------------------------------------------------------------------
+
+LONG = " ".join(f"word{chr(97 + i % 26)}{chr(97 + i // 26)}" for i in range(150))
+
+
+def test_dedup_runs_after_rerank_and_before_the_final_cut() -> None:
+    a, copy, b = chunk("a", LONG), chunk("copy", LONG + " "), chunk("b")
+    result = SearchResult(dense=[dense(a, 0.1), dense(copy, 0.2), dense(b, 0.3)], keyword=[])
+    config = RetrievalConfig(
+        use_keyword=False, use_rrf=False, rerank_candidates=3, final_context_chunks=2
+    )
+    out, _, _ = run(config, result)
+    assert [c.chunk_id for c in out.chunks] == [a.chunk_id, b.chunk_id]  # b moved up into 2
+    d = stage(out, "dedup")
+    assert d.status == "ok" and [i.rank for i in d.items] == [1, 2]
+    assert [i.chunk_id for i in stage(out, "rerank").items] == [
+        a.chunk_id,
+        copy.chunk_id,
+        b.chunk_id,
+    ]
+
+
+def test_dedup_off_is_skipped_and_keeps_copies() -> None:
+    a, copy = chunk("a", LONG), chunk("copy", LONG)
+    result = SearchResult(dense=[dense(a, 0.1), dense(copy, 0.2)], keyword=[])
+    config = RetrievalConfig(
+        use_keyword=False,
+        use_rrf=False,
+        use_dedup=False,
+        rerank_candidates=2,
+        final_context_chunks=2,
+    )
+    out, _, _ = run(config, result)
+    assert len(out.chunks) == 2 and stage(out, "dedup").status == "skipped"
+
+
+def test_budget_drops_from_the_bottom_after_the_final_cut(caplog: pytest.LogCaptureFixture) -> None:
+    big = [chunk(n, tokens=t) for n, t in zip("wxyz", [400, 300, 200, 100], strict=True)]
+    result = SearchResult(dense=[dense(c, i / 10) for i, c in enumerate(big)], keyword=[])
+    config = RetrievalConfig(
+        use_keyword=False,
+        use_rrf=False,
+        rerank_candidates=4,
+        final_context_chunks=4,
+        context_token_budget=750,
+    )
+    with caplog.at_level(logging.INFO, logger="app.retrieval.hybrid"):
+        out, _, _ = run(config, result)
+    assert [c.chunk_id for c in out.chunks] == [big[0].chunk_id, big[1].chunk_id]
+    assert len(stage(out, "final").items) == 4 and len(stage(out, "budget").items) == 2
+    assert "budget_dropped=2" in caplog.text and "final=2" in caplog.text
+    assert [s.stage for s in out.trace.stages] == [
+        "dense",
+        "keyword",
+        "fusion",
+        "rerank",
+        "dedup",
+        "final",
+        "budget",
+    ]
+
+
 # --- SQL text and parameters (no database) -------------------------------------------------
 
 
@@ -268,5 +333,9 @@ def test_sql_escaping_survives_python_and_question_is_bound() -> None:
     assert "to_tsquery(" not in HYBRID_SEARCH  # no second normalization
     params = search_params(USER, [0.5], "it's 'a' | b", NO_FILTER, 20, 0)
     assert params["question"] == "it's 'a' | b" and params["user_id"] == USER
+    assert params["mime_types"] is None
+    assert HYBRID_SEARCH.count("d.mime_type = any(%(mime_types)s::text[])") == 2  # both halves
+    typed = search_params(USER, [0.5], "q", RetrievalFilters(file_types=["pdf", "txt"]), 20, 0)
+    assert typed["mime_types"] == ["application/pdf", "text/plain"]
     with pytest.raises(ValueError):
         search_params(USER, [0.5], "q", NO_FILTER, 0, 20)

@@ -1,3 +1,4 @@
+import logging
 import threading
 import time
 import uuid
@@ -151,6 +152,24 @@ def test_failed_load_is_not_retried_for_60_seconds() -> None:
     now[0] = 160.5
     assert reranker.score("q", ["a"]) == [1.0]
     assert len(loader.calls) == 2
+
+
+def test_load_failure_logs_the_cause_type_once_per_attempt(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    now = [0.0]
+    reranker, loader = make(clock=lambda: now[0])
+    loader.fail = True
+    with caplog.at_level(logging.WARNING, logger="app.embedding.reranker"):
+        for _ in range(3):  # one attempt, then two calls inside the backoff
+            with pytest.raises(RerankerLoadError):
+                reranker.score("secret question", ["secret chunk"])
+        now[0] = 61.0
+        with pytest.raises(RerankerLoadError):
+            reranker.score("q", ["a"])  # second attempt
+    messages = [r.getMessage() for r in caplog.records]
+    assert messages == ["reranker load failed: OSError"] * 2
+    assert "download failed" not in caplog.text and "secret" not in caplog.text
 
 
 def test_backoff_does_not_wait_for_the_lock() -> None:

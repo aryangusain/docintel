@@ -16,7 +16,13 @@ from psycopg.rows import class_row, dict_row
 from psycopg_pool import ConnectionPool
 
 from app.core.config import Settings
-from app.core.documents import DocumentRecord, InsertResult, NewChunk, NewDocument
+from app.core.documents import (
+    MIME_TYPES,
+    DocumentRecord,
+    InsertResult,
+    NewChunk,
+    NewDocument,
+)
 from app.core.errors import (
     DocumentLimitError,
     DuplicateDocumentError,
@@ -100,6 +106,7 @@ with q as (
   where c.user_id = %(user_id)s
     and d.status = 'ready'
     and (%(document_ids)s::uuid[] is null or c.document_id = any(%(document_ids)s::uuid[]))
+    and (%(mime_types)s::text[] is null or d.mime_type = any(%(mime_types)s::text[]))
   order by score
   limit %(dense_limit)s
 )
@@ -118,6 +125,7 @@ union all
     and c.user_id = %(user_id)s
     and d.status = 'ready'
     and (%(document_ids)s::uuid[] is null or c.document_id = any(%(document_ids)s::uuid[]))
+    and (%(mime_types)s::text[] is null or d.mime_type = any(%(mime_types)s::text[]))
   order by matched_terms desc, score desc, chunk_id
   limit %(keyword_limit)s
 )
@@ -408,6 +416,9 @@ def search_params(
         "embedding": vector_literal(embedding),
         "user_id": user_id,  # always the token's user (rule 2)
         "document_ids": filters.document_ids,
+        "mime_types": (
+            None if filters.file_types is None else [MIME_TYPES[t] for t in filters.file_types]
+        ),
         "dense_limit": dense_limit,
         "keyword_limit": keyword_limit,
     }

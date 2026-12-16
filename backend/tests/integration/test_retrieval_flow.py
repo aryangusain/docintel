@@ -168,3 +168,21 @@ def test_gin_index_settings_and_explain(
     # A tiny test table may be seq-scanned; this only proves the statement plans.
     assert plan
     print("\n".join(row[0] for row in plan))
+
+
+def test_file_type_filter_is_inside_both_searches(
+    repo: PostgresDocumentRepository,
+    embedder: FastEmbedEmbedder,
+    document: DocumentRecord,
+    user_id: UUID,
+) -> None:
+    vector = embedder.embed_query(ZEPHYR)
+    only_doc = [document.id]
+    pdf = repo.search(
+        user_id, vector, ZEPHYR, RetrievalFilters(document_ids=only_doc, file_types=["pdf"]), 20, 20
+    )
+    assert pdf.dense == [] and pdf.keyword == []  # the document is a .txt
+    txt = repo.search(
+        user_id, vector, ZEPHYR, RetrievalFilters(document_ids=only_doc, file_types=["txt"]), 20, 20
+    )
+    assert txt.dense and txt.keyword
