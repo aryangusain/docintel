@@ -1,4 +1,5 @@
 import io
+from collections.abc import Callable
 
 import docx
 import pymupdf
@@ -53,15 +54,97 @@ def test_pdf_one_section_per_page_with_1_based_numbers() -> None:
     assert all(s.heading is None for s in parsed.sections)
 
 
-def test_pdf_two_columns_are_not_interleaved() -> None:
+PROSE = (
+    "Recovery plans describe how a workload returns to service after a disaster, which people "
+    "act, which systems are restored first and how the team confirms that data is complete. "
+)
+
+
+def pdf_bytes(draw: Callable[[pymupdf.Page], None]) -> bytes:
     doc = pymupdf.open()
-    page = doc.new_page()
-    page.insert_textbox(pymupdf.Rect(50, 50, 280, 400), "Left one\nLeft two\nLeft three")
-    page.insert_textbox(pymupdf.Rect(320, 50, 550, 400), "Right one\nRight two\nRight three")
+    draw(doc.new_page())
     data = doc.tobytes()
     doc.close()
-    text = parse_document(data, PDF).text
-    assert text.index("Left three") < text.index("Right one")
+    return data
+
+
+def two_columns(page: pymupdf.Page, top: float = 80, bottom: float = 700) -> None:
+    page.insert_textbox(pymupdf.Rect(50, top, 280, bottom), "LEFTSTART " + PROSE * 3 + "LEFTEND")
+    page.insert_textbox(pymupdf.Rect(320, top, 550, bottom), "RIGHTSTART " + PROSE * 3 + "RIGHTEND")
+
+
+def test_pdf_bold_words_drawn_later_stay_in_reading_order() -> None:
+    def draw(page: pymupdf.Page) -> None:
+        head, word = "a cache", " MUST NOT "
+        x_word = 50 + pymupdf.get_text_length(head, fontsize=11)
+        x_tail = x_word + pymupdf.get_text_length(word, fontname="hebo", fontsize=11)
+        page.insert_text((50, 100), head, fontsize=11)
+        page.insert_text((x_tail, 100), "reuse that response.", fontsize=11)
+        page.insert_text((50, 130), "Next line.", fontsize=11)
+        page.insert_text((x_word, 100), word, fontname="hebo", fontsize=11)  # drawn last
+
+    assert parse_document(pdf_bytes(draw), PDF).text == (
+        "a cache MUST NOT reuse that response.\nNext line."
+    )
+
+
+def test_pdf_two_columns_are_read_left_then_right() -> None:
+    text = parse_document(pdf_bytes(two_columns), PDF).text
+    assert text.startswith("LEFTSTART") and text.endswith("RIGHTEND")
+    assert text.index("LEFTEND") < text.index("RIGHTSTART")
+
+
+def test_pdf_two_columns_keep_full_width_title_and_footer_in_place() -> None:
+    def draw(page: pymupdf.Page) -> None:
+        page.insert_text((50, 60), "Disaster recovery options in the cloud: a full width title")
+        two_columns(page, top=80, bottom=700)
+        page.insert_text((50, 760), "Footer note that spans the whole width of the page body")
+
+    text = parse_document(pdf_bytes(draw), PDF).text
+    assert text.startswith("Disaster recovery options")
+    assert text.index("LEFTEND") < text.index("RIGHTSTART")
+    assert text.endswith("whole width of the page body")
+
+
+def test_pdf_three_column_table_rows_stay_together() -> None:
+    rows = [("Part", "Model", "Lead time")] + [
+        (f"AV-DC-04{i}-B", f"Atlas A4{i}", f"{10 + i} days") for i in range(8)
+    ]
+
+    def draw(page: pymupdf.Page) -> None:
+        for r, cells in enumerate(rows):
+            for x, cell in zip((50, 250, 450), cells, strict=True):
+                page.insert_text((x, 100 + 20 * r), cell)
+
+    lines = parse_document(pdf_bytes(draw), PDF).text.split("\n")
+    assert lines == [" ".join(cells) for cells in rows]
+
+
+def test_pdf_columns_above_a_table_are_read_by_column_and_the_table_by_row() -> None:
+    def draw(page: pymupdf.Page) -> None:
+        page.insert_text((50, 60), "Quarterly factory performance across all sites this year")
+        two_columns(page, top=80, bottom=300)
+        page.insert_text((50, 360), "Quarterly scorecard")
+        for r, cells in enumerate([("Product", "Planned", "Actual"), ("Atlas A20", "720", "746")]):
+            for x, cell in zip((50, 250, 450), cells, strict=True):
+                page.insert_text((x, 400 + 20 * r), cell)
+
+    text = parse_document(pdf_bytes(draw), PDF).text
+    assert text.index("LEFTEND") < text.index("RIGHTSTART") < text.index("Quarterly scorecard")
+    assert text.endswith("Quarterly scorecard\nProduct Planned Actual\nAtlas A20 720 746")
+
+
+def test_pdf_latin_ligatures_become_letters_and_other_symbols_stay() -> None:
+    def draw(page: pymupdf.Page) -> None:
+        page.insert_font(fontname="F0", fontbuffer=pymupdf.Font("cjk").buffer)  # has the glyphs
+        page.insert_text((50, 100), "con\ufb01guration tra\ufb03c 10\u00b2 \u00bd", fontname="F0")
+
+    assert parse_document(pdf_bytes(draw), PDF).text == "configuration traffic 10\u00b2 \u00bd"
+
+
+def test_clean_text_replaces_only_latin_ligatures() -> None:
+    assert clean_text("\ufb00\ufb01\ufb02\ufb03\ufb04\ufb05\ufb06") == "fffiflffifflstst"
+    assert clean_text("10\u00b2 \u00bd H\u2082O \u2122") == "10\u00b2 \u00bd H\u2082O \u2122"
 
 
 def test_scanned_like_pdf_has_no_extractable_text() -> None:
