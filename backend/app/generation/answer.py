@@ -8,7 +8,7 @@ from typing import Any, Literal
 
 from app.core.errors import LLMIncompleteError, LLMRateLimitedError, LLMUnavailableError
 from app.core.llm import LLM, StreamEnd
-from app.core.retrieval import RetrievedChunk
+from app.core.retrieval import RetrievedChunk, refuses_before_llm
 from app.generation.citations import Citation, extract_citations
 from app.generation.guard import OutputGuard
 from app.generation.prompt import ABSTAIN_MARKER, build_prompt, new_nonce
@@ -55,9 +55,8 @@ async def answer_events(
     "truncated"}``. Abstentions send one fixed token first; the LLM's text never reaches the
     client then. ``unsupported``: the answer finished with no valid citation.
     """
-    # Layer 1: nothing relevant was retrieved, so the LLM is not called. top_score is None when
-    # reranking was skipped or failed: there is no logit, so only "no chunks" counts then.
-    if not chunks or (top_score is not None and top_score < threshold):
+    # Layer 1: nothing relevant was retrieved, so the LLM is not called.
+    if refuses_before_llm(chunks, top_score, threshold):
         yield AnswerEvent("token", {"text": NO_CONTEXT_ANSWER})
         yield _done([], "no_match", "no_context" if not chunks else "low_score")
         return

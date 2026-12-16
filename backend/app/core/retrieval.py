@@ -3,6 +3,7 @@
 Implementations live in ``app.retrieval`` and ``app.db``; only ``app.main`` wires them in.
 """
 
+from collections.abc import Sequence
 from typing import Literal, Protocol
 from uuid import UUID
 
@@ -125,6 +126,19 @@ class RetrievalResult(BaseModel):
 
     chunks: list[RetrievedChunk]
     trace: RetrievalTrace
+    # Every dense and keyword match the trace names, for the playground. /api/query ignores it.
+    candidates: list[RetrievedChunk] = []
+
+
+def refuses_before_llm(
+    chunks: Sequence[RetrievedChunk], top_score: float | None, threshold: float
+) -> bool:
+    """Abstention layer 1: no chunks, or a top reranker logit below ``threshold``.
+
+    ``top_score`` is None when reranking was skipped or failed: there is no logit, so only
+    "no chunks" counts then. answer_events, the evaluation and the playground all use this rule.
+    """
+    return not chunks or (top_score is not None and top_score < threshold)
 
 
 class Retriever(Protocol):

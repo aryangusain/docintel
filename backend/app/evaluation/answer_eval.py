@@ -24,7 +24,7 @@ from app.core.errors import (
     LLMUnavailableError,
 )
 from app.core.llm import StructuredLLM
-from app.core.retrieval import RetrievalResult, RetrievedChunk
+from app.core.retrieval import RetrievalResult, RetrievedChunk, refuses_before_llm
 from app.evaluation.cache import PLACEHOLDER_NONCE, Cache, cache_key
 from app.evaluation.golden import GoldenItem
 from app.evaluation.judge import (
@@ -147,8 +147,7 @@ def classify(outcome: str | None, error: str | None, answerable: bool) -> tuple[
 
 def is_layer1(result: RetrievalResult, threshold: float) -> bool:
     """The same rule answer_events applies before calling the LLM."""
-    top = result.trace.top_rerank_score()
-    return not result.chunks or (top is not None and top < threshold)
+    return refuses_before_llm(result.chunks, result.trace.top_rerank_score(), threshold)
 
 
 def needs_judge(record: AnswerRecord) -> bool:

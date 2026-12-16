@@ -185,7 +185,11 @@ class HybridRetriever:
             len(final),
             total_ms,
         )
-        return RetrievalResult(chunks=[chunks[chunk_id] for chunk_id, _ in final], trace=trace)
+        return RetrievalResult(
+            chunks=[chunks[chunk_id] for chunk_id, _ in final],
+            trace=trace,
+            candidates=list(chunks.values()),
+        )
 
 
 def _item(
