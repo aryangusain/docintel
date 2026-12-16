@@ -10,6 +10,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+import app.generation.answer as answer_module
 import app.main as main_module
 from app.api.auth import AuthenticatedUser, get_current_user
 from app.api.query import get_llm, get_retriever, get_usage_repository
@@ -372,6 +373,22 @@ def test_marker_in_the_middle_is_cut_out(client: TestClient, env: Env) -> None:
     assert ABSTAIN_MARKER not in resp.text
     assert "".join(d["text"] for k, d in got if k == "token") == "Every 37 days [1]. "
     assert got[-1][1]["abstain"] is None and got[-1][1]["unsupported"] is False
+
+
+def test_source_nonce_never_reaches_the_client_even_when_split(
+    client: TestClient, env: Env, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    nonce = "0123456789abcdef"
+    monkeypatch.setattr(answer_module, "new_nonce", lambda: nonce)
+    env.llm.script = ["Tag <source-01234567", "89ABCDEF id=1> says 37 [1].", StreamEnd(False)]
+    with caplog.at_level(logging.INFO):
+        resp = ask(client)
+        got = events(resp)
+    ((system, _),) = env.llm.prompts
+    assert f"<source-{nonce} " in system  # the guard cut the nonce the prompt really used
+    assert nonce not in resp.text.lower()
+    assert "".join(d["text"] for k, d in got if k == "token") == "Tag <source- id=1> says 37 [1]."
+    assert "redactions=1" in caplog.text
 
 
 def test_answer_without_valid_citation_is_unsupported(

@@ -11,7 +11,7 @@ from app.core.llm import LLM, StreamEnd
 from app.core.retrieval import RetrievedChunk
 from app.generation.citations import Citation, extract_citations
 from app.generation.guard import OutputGuard
-from app.generation.prompt import ABSTAIN_MARKER, build_prompt
+from app.generation.prompt import ABSTAIN_MARKER, build_prompt, new_nonce
 
 logger = logging.getLogger(__name__)
 
@@ -59,8 +59,9 @@ async def answer_events(
         yield _done([], "no_match", "no_context" if not chunks else "low_score")
         return
 
-    system, prompt = build_prompt(question, chunks)
-    guard = OutputGuard(ABSTAIN_MARKER)
+    nonce = new_nonce()
+    system, prompt = build_prompt(question, chunks, nonce)
+    guard = OutputGuard(ABSTAIN_MARKER, (nonce,))  # the nonce never reaches the client
     sent: list[str] = []
     try:
         async with aclosing(llm.stream(system, prompt)) as stream:
