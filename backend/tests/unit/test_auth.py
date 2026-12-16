@@ -242,6 +242,7 @@ def test_lifespan_runs_startup_validation(monkeypatch: pytest.MonkeyPatch) -> No
         reranker_batch_size = 1
         reranker_threads = None
         environment = "test"  # no warm-up thread outside production
+        log_level = "INFO"
 
         def validate_for_startup(self) -> None:
             calls.append("validated")

@@ -19,6 +19,7 @@ from app.api.limits import MULTIPART_OVERHEAD_BYTES, BodyLimit, BodySizeLimitMid
 from app.api.query import MAX_QUERY_BODY_BYTES, QUERY_PATH
 from app.api.query import router as query_router
 from app.core.config import get_settings
+from app.core.logs import configure_logging
 from app.db.documents import PostgresDocumentRepository, create_pool
 from app.embedding.fastembed import FastEmbedEmbedder
 from app.embedding.reranker import FastEmbedReranker
@@ -50,6 +51,7 @@ def _warm_up(embedder: FastEmbedEmbedder, reranker: FastEmbedReranker) -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
+    configure_logging(settings.log_level)  # first, so startup problems are logged too
     settings.validate_for_startup()  # at startup, never at import
 
     pool = create_pool(settings) if settings.database_url.get_secret_value() else None
