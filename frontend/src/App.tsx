@@ -1,4 +1,4 @@
-import { FileText, FlaskConical, LogOut, MessageSquare } from 'lucide-react'
+import { ChartColumn, FileText, FlaskConical, LogOut, MessageSquare } from 'lucide-react'
 import { BrowserRouter, Navigate, NavLink, Outlet, Route, Routes, useMatch } from 'react-router-dom'
 import { AuthProvider } from './auth/AuthProvider'
 import { useAuth, type AuthUser } from './auth/context'
@@ -7,6 +7,7 @@ import { SHELL_INSET, Wordmark } from './components/Wordmark'
 import { ChatPage } from './chat/ChatPage'
 import { ChatProvider } from './chat/ChatProvider'
 import { DocumentsPage } from './documents/DocumentsPage'
+import { EvaluationPage } from './evaluation/EvaluationPage'
 import { LandingPage } from './landing/LandingPage'
 import { PlaygroundPage } from './playground/PlaygroundPage'
 import { supabase } from './lib/supabase'
@@ -24,11 +25,11 @@ const navLink = ({ isActive }: { isActive: boolean }) =>
     isActive ? 'bg-raised text-text' : 'text-muted hover:bg-raised hover:text-text'
   }`
 
-// Evaluation joins this list in Phase 4 (d).
 const NAV = [
   { to: '/documents', label: 'Documents', Icon: FileText },
   { to: '/chat', label: 'Chat', Icon: MessageSquare },
   { to: '/playground', label: 'Playground', Icon: FlaskConical },
+  { to: '/evaluation', label: 'Evaluation', Icon: ChartColumn },
 ]
 
 function ProtectedLayout({ user }: { user: AuthUser }) {
@@ -110,6 +111,7 @@ export function AppRoutes() {
         <Route path="/documents" element={<DocumentsPage />} />
         <Route path="/chat" element={<ChatPage />} />
         <Route path="/playground" element={<PlaygroundPage />} />
+        <Route path="/evaluation" element={<EvaluationPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/documents" replace />} />
     </Routes>

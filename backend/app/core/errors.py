@@ -38,6 +38,13 @@ class DocumentNotFoundError(Exception):
         super().__init__("Document not found.")
 
 
+class EvalRunNotFoundError(Exception):
+    """No completed evaluation run with this id. Failed and running runs are never exposed."""
+
+    def __init__(self) -> None:
+        super().__init__("Evaluation run not found.")
+
+
 class DocumentLimitError(Exception):
     """The user has reached the maximum number of documents."""
 

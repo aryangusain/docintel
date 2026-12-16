@@ -16,7 +16,7 @@ from psycopg_pool import ConnectionPool
 
 from app.core.config import Settings
 from app.core.errors import RepositoryUnavailableError
-from app.core.evaluation import CorpusChunk, CorpusDocument, NewEvalRun
+from app.core.evaluation import CorpusChunk, CorpusDocument, EvalRun, EvalRunSummary, NewEvalRun
 from app.core.retry import call_with_retries
 
 _UNAVAILABLE = (psycopg.OperationalError,)
@@ -53,6 +53,22 @@ values
    %(dataset_version)s, %(git_sha)s, %(llm_model)s, %(config)s, %(metrics)s, %(per_query)s,
    %(error_message)s, now())
 returning id
+"""
+
+# The API reads completed runs only: the status filter is in the SQL (RLS is the second layer).
+_LIST_COMPLETED = """
+select id, kind, environment, question_count, created_at, git_sha, llm_model
+from public.eval_runs
+where status = 'completed' and kind = %s
+order by created_at desc
+limit %s
+"""
+
+_GET_COMPLETED = """
+select id, kind, environment, question_count, created_at, git_sha, llm_model, strategy,
+       dataset_version, finished_at, config, metrics, per_query
+from public.eval_runs
+where id = %s and status = 'completed'
 """
 
 
@@ -116,6 +132,23 @@ class PostgresEvalRepository:
                 return cur.execute(
                     "select * from public.eval_runs where id = %s", (run_id,)
                 ).fetchone()
+
+        return self._with_retries(run)
+
+    def list_completed_runs(self, kind: str, limit: int) -> list[EvalRunSummary]:
+        def run() -> list[EvalRunSummary]:
+            with (
+                self._transaction() as conn,
+                conn.cursor(row_factory=class_row(EvalRunSummary)) as cur,
+            ):
+                return cur.execute(_LIST_COMPLETED, (kind, limit)).fetchall()
+
+        return self._with_retries(run)
+
+    def get_completed_run(self, run_id: UUID) -> EvalRun | None:
+        def run() -> EvalRun | None:
+            with self._transaction() as conn, conn.cursor(row_factory=class_row(EvalRun)) as cur:
+                return cur.execute(_GET_COMPLETED, (run_id,)).fetchone()
 
         return self._with_retries(run)
 
