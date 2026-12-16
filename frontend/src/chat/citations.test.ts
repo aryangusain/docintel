@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { segmentAnswer } from './citations'
 import type { Citation } from './types'
+import fixture from '../../../fixtures/citation_cases.json'
 
 const cite = (n: number): Citation => ({
   n,
@@ -32,5 +33,15 @@ describe('segmentAnswer', () => {
   it('returns plain text without citations', () => {
     expect(shape('No sources here.', [])).toEqual(['No sources here.'])
     expect(shape('', [])).toEqual([])
+  })
+})
+
+describe('shared citation fixture (same cases as the backend)', () => {
+  it.each(fixture.cases)('$answer', ({ answer, valid, rendered }) => {
+    const segments = segmentAnswer(answer, valid.map(cite))
+    const text = segments.map((s) => (s.type === 'text' ? s.text : `{${s.citation.n}}`)).join('')
+    expect(text).toBe(rendered)
+    const order = [...new Set(segments.flatMap((s) => (s.type === 'cite' ? [s.citation.n] : [])))]
+    expect(order).toEqual(valid)
   })
 })

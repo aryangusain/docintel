@@ -167,3 +167,40 @@ def test_download_of_missing_object_is_an_error() -> None:
     storage, _ = make_storage(lambda _: httpx.Response(400, json={"statusCode": "404"}))
     with pytest.raises(StorageUnavailableError):
         storage.download("gone")
+
+
+def test_signed_url_is_built_from_the_sign_response() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "POST"
+        assert request.url.path == "/storage/v1/object/sign/documents/user/file.pdf"
+        assert request.content == b'{"expiresIn":300}'
+        return httpx.Response(
+            200, json={"signedURL": "/object/sign/documents/user/file.pdf?token=t"}
+        )
+
+    storage, _ = make_storage(handler)
+    assert storage.signed_url("user/file.pdf", 300) == (
+        "https://example.supabase.co/storage/v1/object/sign/documents/user/file.pdf?token=t"
+    )
+
+
+def test_signed_url_retries_5xx_then_succeeds() -> None:
+    replies = iter([httpx.Response(503), httpx.Response(200, json={"signedURL": "/object/x"})])
+    storage, sleeps = make_storage(lambda _: next(replies))
+    assert storage.signed_url("p", 60).endswith("/storage/v1/object/x")
+    assert len(sleeps) == 1
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        httpx.Response(200, json={}),
+        httpx.Response(200, text="not json"),
+        httpx.Response(200, json={"signedURL": "https://evil.example/x"}),
+        httpx.Response(400, json={"statusCode": "404", "error": "not_found"}),
+    ],
+)
+def test_signed_url_without_a_usable_url_is_unavailable(reply: httpx.Response) -> None:
+    storage, _ = make_storage(lambda _: reply)
+    with pytest.raises(StorageUnavailableError):
+        storage.signed_url("p", 60)

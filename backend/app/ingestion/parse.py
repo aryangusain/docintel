@@ -16,6 +16,7 @@ from docx.table import Table
 from docx.text.paragraph import Paragraph
 
 from app.core.errors import InvalidDocumentError, UnsupportedFileTypeError
+from app.ingestion.layout import read_page
 from app.ingestion.pdf import PYMUPDF_LOCK
 from app.ingestion.validate import DOCX_LOCK, MIME_TYPES, decode_text
 
@@ -35,6 +36,18 @@ _CONTROLS = re.compile(r"[\x00-\x08\x0e-\x1f\x7f]")
 _LONE_SURROGATES = re.compile("[\ud800-\udfff]")
 _TRAILING_SPACES = re.compile(r"[ \t]+\n")
 _EXTRA_BLANK_LINES = re.compile(r"\n{3,}")
+# Latin ligatures U+FB00..U+FB06 only. Not NFKC: it would also turn "10²" into "102".
+_LIGATURES = str.maketrans(
+    {
+        "\ufb00": "ff",
+        "\ufb01": "fi",
+        "\ufb02": "fl",
+        "\ufb03": "ffi",
+        "\ufb04": "ffl",
+        "\ufb05": "st",
+        "\ufb06": "st",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -54,6 +67,7 @@ class ParsedDocument:
 
 
 def clean_text(text: str) -> str:
+    text = text.translate(_LIGATURES)
     text = _LINE_BREAKS.sub("\n", text)  # \f and \v too, so words on either side stay apart
     text = _CONTROLS.sub("", text)
     text = _LONE_SURROGATES.sub("", text)
@@ -97,8 +111,9 @@ def _parse_pdf(data: bytes) -> ParsedDocument:
     with PYMUPDF_LOCK:
         doc = pymupdf.open(stream=data, filetype="pdf")
         try:
-            # No sort=True: sorting by position interleaves the lines of two-column pages.
-            pages = [budget.take(page.get_text()) for page in doc]
+            # Reading order from span positions (see app.ingestion.layout), page by page so the
+            # budget stops a huge file early.
+            pages = [budget.take(read_page(page)) for page in doc]
             title = (doc.metadata or {}).get("title")
         finally:
             doc.close()

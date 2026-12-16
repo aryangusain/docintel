@@ -65,6 +65,19 @@ class SupabaseStorage:
     def delete(self, path: str) -> None:
         self._request("DELETE", f"/object/{self._bucket}/{path}", missing_ok=True)
 
+    def signed_url(self, path: str, expires_in: int) -> str:
+        # Never logged: the token in it grants read access until it expires.
+        response = self._request(
+            "POST", f"/object/sign/{self._bucket}/{path}", json={"expiresIn": expires_in}
+        )
+        try:
+            signed = response.json()["signedURL"]
+        except (ValueError, KeyError, TypeError) as exc:
+            raise StorageUnavailableError("storage sign returned no URL") from exc
+        if not isinstance(signed, str) or not signed.startswith("/"):
+            raise StorageUnavailableError("storage sign returned an unexpected URL")
+        return str(self._client.base_url).rstrip("/") + signed
+
     def close(self) -> None:
         self._client.close()
 

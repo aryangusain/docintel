@@ -10,6 +10,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+import app.generation.answer as answer_module
 import app.main as main_module
 from app.api.auth import AuthenticatedUser, get_current_user
 from app.api.query import get_llm, get_retriever, get_usage_repository
@@ -26,8 +27,11 @@ from app.core.retrieval import (
     RetrievalResult,
     RetrievalTrace,
     RetrievedChunk,
+    StageTrace,
+    TraceItem,
 )
-from app.generation.answer import INTERNAL_ERROR_MESSAGE, NO_CONTEXT_ANSWER
+from app.generation.answer import INSUFFICIENT_ANSWER, INTERNAL_ERROR_MESSAGE, NO_CONTEXT_ANSWER
+from app.generation.prompt import ABSTAIN_MARKER
 
 USER_A = uuid.uuid4()
 QUESTION = "How often is the pump serviced?"
@@ -53,6 +57,7 @@ class FakeRetriever:
         self.rows: list[RetrievedChunk] = [row()]
         self.calls: list[tuple[UUID, str, RetrievalConfig, RetrievalFilters]] = []
         self.fail = False
+        self.top: float | None = None  # top reranker logit; None: no rerank stage in the trace
 
     def retrieve(
         self, user_id: UUID, question: str, config: RetrievalConfig, filters: RetrievalFilters
@@ -60,7 +65,11 @@ class FakeRetriever:
         self.calls.append((user_id, question, config, filters))
         if self.fail:
             raise RepositoryUnavailableError("QueryCanceled")
-        trace = RetrievalTrace(embed_ms=1.5, search_ms=2.5, total_ms=4.25, stages=[])
+        stages = []
+        if self.top is not None:
+            item = TraceItem(chunk_id=self.rows[0].chunk_id, rank=1, score=self.top)
+            stages.append(StageTrace(stage="rerank", status="ok", ms=1.0, items=[item]))
+        trace = RetrievalTrace(embed_ms=1.5, search_ms=2.5, total_ms=4.25, stages=stages)
         return RetrievalResult(chunks=self.rows, trace=trace)
 
 
@@ -290,9 +299,115 @@ def test_no_chunks_answers_without_the_llm(client: TestClient, env: Env) -> None
     env.retriever.rows = []
     assert events(ask(client)) == [
         ("token", {"text": NO_CONTEXT_ANSWER}),
-        ("done", {"citations": [], "no_context": True, "truncated": False}),
+        (
+            "done",
+            {"citations": [], "abstain": "no_match", "unsupported": False, "truncated": False},
+        ),
     ]
     assert env.llm.prompts == []
+
+
+# --- abstention ----------------------------------------------------------------------------
+
+
+def test_top_score_below_threshold_refuses_without_the_llm_and_uses_quota(
+    client: TestClient, env: Env, caplog: pytest.LogCaptureFixture
+) -> None:
+    env.retriever.top = env.settings.abstain_score_threshold - 0.01
+    with caplog.at_level(logging.INFO):
+        got = events(ask(client))
+    assert got == [
+        ("token", {"text": NO_CONTEXT_ANSWER}),
+        (
+            "done",
+            {"citations": [], "abstain": "no_match", "unsupported": False, "truncated": False},
+        ),
+    ]
+    assert env.llm.prompts == [] and len(env.usage.calls) == 1
+    (line,) = [r.getMessage() for r in caplog.records if r.getMessage().startswith("query ")]
+    assert "outcome=low_score" in line
+    assert f"top_score={env.retriever.top:.2f}" in line
+
+
+@pytest.mark.parametrize("top", [None, -8.5, 3.0])  # no logit, exactly the threshold, above it
+def test_score_at_or_above_threshold_or_missing_calls_the_llm(
+    client: TestClient, env: Env, top: float | None
+) -> None:
+    assert env.settings.abstain_score_threshold == -8.5
+    env.retriever.top = top
+    assert events(ask(client))[-1][1]["abstain"] is None
+    assert len(env.llm.prompts) == 1
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        [ABSTAIN_MARKER, StreamEnd(False)],
+        ["- noANS", "WERin", "SOURCES", StreamEnd(False)],
+        [ABSTAIN_MARKER + " but the pump [1]", "never read", StreamEnd(False)],
+    ],
+)
+def test_marker_at_the_start_is_insufficient_and_never_reaches_the_client(
+    client: TestClient, env: Env, caplog: pytest.LogCaptureFixture, script: list[Any]
+) -> None:
+    env.llm.script = script
+    with caplog.at_level(logging.INFO):
+        resp = ask(client)
+        got = events(resp)
+    assert got == [
+        ("token", {"text": INSUFFICIENT_ANSWER}),
+        (
+            "done",
+            {"citations": [], "abstain": "insufficient", "unsupported": False, "truncated": False},
+        ),
+    ]
+    assert "noans" not in resp.text.lower()
+    assert env.llm.closed  # the stream was closed, not drained
+    assert "outcome=insufficient" in caplog.text
+
+
+def test_marker_in_the_middle_is_cut_out(client: TestClient, env: Env) -> None:
+    env.llm.script = ["Every 37 days [1]. NOANSWER", "insources", StreamEnd(False)]
+    resp = ask(client)
+    got = events(resp)
+    assert ABSTAIN_MARKER not in resp.text
+    assert "".join(d["text"] for k, d in got if k == "token") == "Every 37 days [1]. "
+    assert got[-1][1]["abstain"] is None and got[-1][1]["unsupported"] is False
+
+
+def test_source_nonce_never_reaches_the_client_even_when_split(
+    client: TestClient, env: Env, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    nonce = "0123456789abcdef"
+    monkeypatch.setattr(answer_module, "new_nonce", lambda: nonce)
+    env.llm.script = ["Tag <source-01234567", "89ABCDEF id=1> says 37 [1].", StreamEnd(False)]
+    with caplog.at_level(logging.INFO):
+        resp = ask(client)
+        got = events(resp)
+    ((system, _),) = env.llm.prompts
+    assert f"<source-{nonce} " in system  # the guard cut the nonce the prompt really used
+    assert nonce not in resp.text.lower()
+    assert "".join(d["text"] for k, d in got if k == "token") == "Tag <source- id=1> says 37 [1]."
+    assert "redactions=1" in caplog.text
+
+
+def test_answer_without_valid_citation_is_unsupported(
+    client: TestClient, env: Env, caplog: pytest.LogCaptureFixture
+) -> None:
+    env.llm.script = ["Every 37 days", " [9].", StreamEnd(False)]
+    with caplog.at_level(logging.INFO):
+        got = events(ask(client))
+    assert got[-1] == (
+        "done",
+        {"citations": [], "abstain": None, "unsupported": True, "truncated": False},
+    )
+    assert "outcome=unsupported" in caplog.text and "invalid_citations=1" in caplog.text
+
+
+def test_truncated_answer_can_also_be_unsupported(client: TestClient, env: Env) -> None:
+    env.llm.script = ["Every 37", StreamEnd(True)]
+    done = events(ask(client))[-1][1]
+    assert (done["truncated"], done["unsupported"]) == (True, True)
 
 
 # --- answer and citations ------------------------------------------------------------------
@@ -308,7 +423,7 @@ def test_streams_tokens_then_done_with_server_built_citations(client: TestClient
     ]
     kind, done = got[2]
     assert kind == "done" and len(got) == 3
-    assert (done["no_context"], done["truncated"]) == (False, False)
+    assert (done["abstain"], done["unsupported"], done["truncated"]) == (None, False, False)
     first, second = env.retriever.rows
     assert [c["n"] for c in done["citations"]] == [1, 2]  # [9] is not a source: dropped
     c = done["citations"][0]
@@ -401,7 +516,7 @@ def test_log_has_latencies_but_no_question_or_document_text(
     with caplog.at_level(logging.INFO):
         events(ask(client))
     (line,) = [r.getMessage() for r in caplog.records if r.getMessage().startswith("query ")]
-    assert "outcome=ok" in line and "citations=1" in line
+    assert "outcome=ok" in line and "citations=1" in line and "top_score=-" in line
     for field in ("quota_ms=", "retrieval_ms=", "first_token_ms=", "total_ms="):
         assert field in line
     assert "first_token_ms=-" not in line

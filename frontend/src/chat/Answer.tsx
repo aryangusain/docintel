@@ -47,7 +47,7 @@ export function Answer({ qa, openN, inlinePanel, onToggle, onClose }: Props) {
       <div aria-busy={working} className="mt-4 space-y-4">
         {qa.status === 'searching' && <p className="text-muted">Searching your documents…</p>}
         {qa.text &&
-          (qa.noContext ? (
+          (qa.abstain ? (
             <p className="rounded-md border border-control px-3 py-2 whitespace-pre-wrap text-muted">
               {qa.text}
             </p>
@@ -64,7 +64,7 @@ export function Answer({ qa, openN, inlinePanel, onToggle, onClose }: Props) {
         {qa.status === 'error' && <p className="text-danger">{qa.error}</p>}
 
         {done &&
-          !qa.noContext &&
+          !qa.abstain &&
           (qa.citations.length > 0 ? (
             <ul aria-label="Sources" className="space-y-1 text-small">
               {qa.citations.map((c) => (
@@ -82,7 +82,11 @@ export function Answer({ qa, openN, inlinePanel, onToggle, onClose }: Props) {
               ))}
             </ul>
           ) : (
-            <p className="text-small text-muted">No sources cited</p>
+            qa.unsupported && (
+              <p className="text-small text-muted">
+                No source supports this answer. Check it against your documents.
+              </p>
+            )
           ))}
 
         {inlinePanel && open && (

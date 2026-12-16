@@ -6,8 +6,9 @@ embedding) runs in threads and returns its connection before streaming, so no DB
 is held while the LLM streams. A client disconnect cancels the stream task (Starlette), which
 closes every nested generator and with it the LLM call.
 
-Events: ``token {"text"}``, ``done {"citations", "no_context", "truncated"}``,
-``error {"code", "message"}``. Logs never contain the question or document text.
+Events: ``token {"text"}``, ``done {"citations", "abstain", "unsupported", "truncated"}``
+(see app.generation.answer), ``error {"code", "message"}``. Refusals still use quota. Logs
+carry the outcome and top reranker score, never the question, answer or document text.
 """
 
 import asyncio
@@ -155,12 +156,20 @@ async def query(
         RetrievalFilters(document_ids=body.document_ids, file_types=body.file_types),
     )
     chunks = result.chunks  # the trace stays server-side
+    top_score = result.trace.top_rerank_score()
     retrieval_ms = (time.perf_counter() - start) * 1000
     return StreamingResponse(
         _sse(
-            answer_events(body.question, chunks, llm),
+            answer_events(
+                body.question,
+                chunks,
+                llm,
+                top_score=top_score,
+                threshold=config.abstain_score_threshold,
+            ),
             user.user_id,
             len(chunks),
+            top_score,
             quota_ms,
             retrieval_ms,
         ),
@@ -173,33 +182,34 @@ async def _sse(
     events: AsyncIterator[AnswerEvent],
     user_id: UUID,
     chunk_count: int,
+    top_score: float | None,
     quota_ms: float,
     retrieval_ms: float,
 ) -> AsyncIterator[bytes]:
     start = time.perf_counter()
     first_token_ms: float | None = None
     outcome = "disconnected"  # replaced unless the client leaves before the end
-    cited = invalid = 0
+    cited = invalid = redactions = 0
     try:
         async with aclosing(events) as stream:
             async for event in stream:
                 if event.event == "token" and first_token_ms is None:
                     first_token_ms = (time.perf_counter() - start) * 1000
                 elif event.event == "done":
-                    outcome = "no_context" if event.data["no_context"] else "ok"
-                    if event.data["truncated"]:
-                        outcome = "truncated"
+                    outcome = event.outcome or "ok"
                     cited, invalid = len(event.data["citations"]), event.invalid_citations
+                    redactions = event.redactions
                 elif event.event == "error":
                     outcome = event.data["code"]
                 data = json.dumps(event.data, ensure_ascii=False, separators=(",", ":"))
                 yield f"event: {event.event}\ndata: {data}\n\n".encode()
     finally:
         logger.info(
-            "query user=%s outcome=%s chunks=%d quota_ms=%.0f retrieval_ms=%.0f first_token_ms=%s "
-            "total_ms=%.0f citations=%d invalid_citations=%d",
+            "query user=%s outcome=%s top_score=%s chunks=%d quota_ms=%.0f retrieval_ms=%.0f "
+            "first_token_ms=%s total_ms=%.0f citations=%d invalid_citations=%d redactions=%d",
             user_id,
             outcome,
+            "-" if top_score is None else f"{top_score:.2f}",
             chunk_count,
             quota_ms,
             retrieval_ms,
@@ -207,4 +217,5 @@ async def _sse(
             quota_ms + retrieval_ms + (time.perf_counter() - start) * 1000,
             cited,
             invalid,
+            redactions,
         )

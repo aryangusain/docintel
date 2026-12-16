@@ -1,4 +1,8 @@
+import json
 import uuid
+from pathlib import Path
+
+import pytest
 
 from app.core.retrieval import RetrievedChunk
 from app.generation.citations import extract_citations
@@ -81,3 +85,15 @@ def test_evidence_after_character_300_is_in_the_snippet() -> None:
     (citation,), _ = extract_citations("Every 37 days [1].", [chunk])
     assert "Zephyr pump is serviced every 37 days" in citation.snippet
     assert len(citation.snippet) == citation.char_end - citation.char_start
+
+
+FIXTURE = Path(__file__).resolve().parents[3] / "fixtures" / "citation_cases.json"
+
+
+@pytest.mark.parametrize(
+    "case", json.loads(FIXTURE.read_text(encoding="utf-8"))["cases"], ids=lambda c: c["answer"]
+)
+def test_shared_fixture_same_cases_as_the_frontend(case: dict) -> None:
+    citations, invalid = extract_citations(case["answer"], rows(case["chunks"]))
+    assert [c.n for c in citations] == case["valid"]
+    assert invalid == case["invalid"]

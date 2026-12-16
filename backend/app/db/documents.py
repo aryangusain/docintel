@@ -18,6 +18,7 @@ from psycopg_pool import ConnectionPool
 from app.core.config import Settings
 from app.core.documents import (
     MIME_TYPES,
+    ContextChunk,
     DocumentRecord,
     InsertResult,
     NewChunk,
@@ -129,6 +130,28 @@ union all
   order by matched_terms desc, score desc, chunk_id
   limit %(keyword_limit)s
 )
+"""
+
+# The cited chunk and its neighbors by chunk_index. user_id is checked on the chunk and on its
+# document, which must be 'ready'; another user's, a deleted or an unknown chunk gives no rows.
+# Served by chunks_document_index_key (document_id, chunk_index).
+_CHUNK_CONTEXT = """
+with cited as (
+  select c.document_id, c.chunk_index
+  from public.chunks c
+  join public.documents d on d.id = c.document_id and d.user_id = c.user_id
+  where c.id = %(chunk_id)s
+    and c.document_id = %(document_id)s
+    and c.user_id = %(user_id)s
+    and d.status = 'ready'
+)
+select c.id as chunk_id, c.chunk_index, c.char_start, c.char_end, c.text
+from cited
+join public.chunks c
+  on c.document_id = cited.document_id
+ and c.chunk_index between cited.chunk_index - 1 and cited.chunk_index + 1
+where c.user_id = %(user_id)s
+order by c.chunk_index
 """
 
 # One statement: the conflict branch only increments below the limit, so concurrent requests
@@ -274,6 +297,16 @@ class PostgresDocumentRepository:
                 )
 
         self._with_retries(run)
+
+    def chunk_context(self, user_id: UUID, document_id: UUID, chunk_id: UUID) -> list[ContextChunk]:
+        params = {"user_id": user_id, "document_id": document_id, "chunk_id": chunk_id}
+
+        def run() -> list[ContextChunk]:
+            with self._transaction() as conn:
+                cur = conn.cursor(row_factory=class_row(ContextChunk))
+                return cur.execute(_CHUNK_CONTEXT, params).fetchall()
+
+        return self._with_retries(run)
 
     def claim_pending(self, document_id: UUID) -> DocumentRecord | None:
         # Not retried: if the claim committed but the reply was lost, a retry would find the

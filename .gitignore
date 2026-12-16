@@ -29,3 +29,6 @@ tmp/
 # Editors
 .vscode/
 .idea/
+# Eval corpus documents: listed with hashes in eval/sample_corpus/README.md, never committed
+eval/sample_corpus/*
+!eval/sample_corpus/README.md

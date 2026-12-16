@@ -1,0 +1,25 @@
+{
+  "_note": "Shared citation formats. Backend (tests/unit/test_citations.py) checks valid and invalid; frontend (src/chat/citations.test.ts) checks rendered, where {n} is a citation button and everything else is literal text.",
+  "cases": [
+    {"answer": "Warranty is 2 years [1].", "chunks": 1, "valid": [1], "invalid": 0, "rendered": "Warranty is 2 years {1}."},
+    {"answer": "A [1, 3] b [2][3] c [1,4]", "chunks": 3, "valid": [1, 3, 2], "invalid": 1, "rendered": "A {1}{3} b {2}{3} c {1}[4]"},
+    {"answer": "x [0] y [3] z [9] w [1]", "chunks": 2, "valid": [1], "invalid": 3, "rendered": "x [0] y [3] z [9] w {1}"},
+    {"answer": "Range [1-3].", "chunks": 3, "valid": [1, 2, 3], "invalid": 0, "rendered": "Range {1}{2}{3}."},
+    {"answer": "En dash [1\u20133].", "chunks": 3, "valid": [1, 2, 3], "invalid": 0, "rendered": "En dash {1}{2}{3}."},
+    {"answer": "Spaced [1 - 2].", "chunks": 2, "valid": [1, 2], "invalid": 0, "rendered": "Spaced {1}{2}."},
+    {"answer": "[1-3] with two sources", "chunks": 2, "valid": [], "invalid": 1, "rendered": "[1-3] with two sources"},
+    {"answer": "Digits [0-9] here [1]", "chunks": 5, "valid": [1], "invalid": 1, "rendered": "Digits [0-9] here {1}"},
+    {"answer": "From [2019-2021] onward [2]", "chunks": 3, "valid": [2], "invalid": 1, "rendered": "From [2019-2021] onward {2}"},
+    {"answer": "Reversed [3-1] [1]", "chunks": 3, "valid": [1], "invalid": 1, "rendered": "Reversed [3-1] {1}"},
+    {"answer": "Huge [1-9999]", "chunks": 5, "valid": [], "invalid": 1, "rendered": "Huge [1-9999]"},
+    {"answer": "[Source 1] and [source 2]", "chunks": 2, "valid": [1, 2], "invalid": 0, "rendered": "{1} and {2}"},
+    {"answer": "[Sources 1, 2].", "chunks": 2, "valid": [1, 2], "invalid": 0, "rendered": "{1}{2}."},
+    {"answer": "[SOURCE 1-2]", "chunks": 2, "valid": [1, 2], "invalid": 0, "rendered": "{1}{2}"},
+    {"answer": "Mixed [1, 3-4] and [2, 5-9]", "chunks": 4, "valid": [1, 3, 4, 2], "invalid": 1, "rendered": "Mixed {1}{3}{4} and {2}[5-9]"},
+    {"answer": "Duplicate [2] then [1-2]", "chunks": 2, "valid": [2, 1], "invalid": 0, "rendered": "Duplicate {2} then {1}{2}"},
+    {"answer": "Not citations: [a] [1.5] [ 1 ] [12345] [] [-1] [Source] [Src 1] [1-]", "chunks": 2, "valid": [], "invalid": 0, "rendered": "Not citations: [a] [1.5] [ 1 ] [12345] [] [-1] [Source] [Src 1] [1-]"},
+    {"answer": "Other digits [\u0661] and a no-break space [1,\u00a02]", "chunks": 2, "valid": [], "invalid": 0, "rendered": "Other digits [\u0661] and a no-break space [1,\u00a02]"},
+    {"answer": "No sources at all.", "chunks": 0, "valid": [], "invalid": 0, "rendered": "No sources at all."},
+    {"answer": "[1]", "chunks": 0, "valid": [], "invalid": 1, "rendered": "[1]"}
+  ]
+}

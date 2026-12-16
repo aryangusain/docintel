@@ -74,6 +74,18 @@ class NewChunk(BaseModel):
     embedding: list[float]
 
 
+class ContextChunk(BaseModel):
+    """One stored chunk, for showing a cited chunk with its neighbors."""
+
+    model_config = ConfigDict(frozen=True)
+
+    chunk_id: UUID
+    chunk_index: int
+    char_start: int  # offsets into the cleaned document text, as stored
+    char_end: int
+    text: str
+
+
 class DocumentRepository(Protocol):
     def insert_pending(self, doc: NewDocument, max_docs: int) -> InsertResult:
         """Atomically enforce duplicate + per-user limit rules and insert a 'pending' row.
@@ -87,6 +99,11 @@ class DocumentRepository(Protocol):
     def get_for_user(self, user_id: UUID, document_id: UUID) -> DocumentRecord | None: ...
 
     def delete(self, user_id: UUID, document_id: UUID) -> None: ...
+
+    def chunk_context(self, user_id: UUID, document_id: UUID, chunk_id: UUID) -> list[ContextChunk]:
+        """The chunk and the chunks right before and after it, by chunk_index. Empty unless the
+        chunk belongs to the user's 'ready' document. Raises RepositoryUnavailableError."""
+        ...
 
 
 class IndexingRepository(Protocol):
@@ -124,4 +141,10 @@ class FileStorage(Protocol):
 
     def delete(self, path: str) -> None:
         """Delete ``path``; a missing object is not an error. Raises StorageUnavailableError."""
+        ...
+
+    def signed_url(self, path: str, expires_in: int) -> str:
+        """A URL that reads ``path`` for ``expires_in`` seconds. A secret: never log it.
+
+        Raises StorageUnavailableError (also if the object is missing)."""
         ...
