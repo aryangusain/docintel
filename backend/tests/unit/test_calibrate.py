@@ -1,7 +1,9 @@
 import uuid
 
+import pytest
+
 from app.core.retrieval import RetrievalTrace, StageTrace, TraceItem
-from scripts.calibrate_threshold import overlap, recommend, stats, top_score
+from scripts.calibrate_threshold import overlap, percentile, recommend, stats, top_score
 from scripts.check_golden import check_source
 
 
@@ -22,7 +24,11 @@ def test_stats_overlap_and_threshold() -> None:
     assert stats([3.0, 1.0, 2.0]) == (1.0, 2.0, 3.0)
     assert overlap([1.0, 5.0], [4.0, 9.0]) == (4.0, 5.0)
     assert overlap([1.0, 2.0], [3.0, 4.0]) is None
-    assert recommend([2.0, -1.5, 4.0], margin=1.0) == -2.5
+    off_topic = [-11.0, -10.0, -9.0, -8.0, -6.2]  # p80 = -7.64 -> rounded down to -8.0
+    assert percentile(off_topic, 80) == pytest.approx(-7.64)
+    assert recommend([2.0, 4.0], off_topic) == -8.0
+    assert recommend([-8.5, 4.0], off_topic) == -9.5  # capped: lowest answerable - 1.0
+    assert recommend([3.0], [-7.0]) == -7.0  # already a multiple of 0.5
 
 
 def test_check_source_page_section_and_whitespace() -> None:

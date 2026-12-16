@@ -1,5 +1,5 @@
 {
-  "_note": "NOT GOLDEN. Written by Claude only to calibrate the abstention threshold (reranker logits). Never use as eval ground truth. No golden question is reused or paraphrased.",
+  "_note": "NOT GOLDEN. Written by Claude only to calibrate the abstention threshold (reranker logits). Never use as eval ground truth. No golden question is reused or paraphrased. Threshold rule history: the first rule (lowest answerable minus 1.0) was replaced on 2026-12-16, AFTER golden scores had been seen once, by: 80th percentile of off_topic logits, rounded down to 0.5, never above the lowest answerable logit minus 1.0. Golden questions are only reported, never used to choose.",
   "questions": [
     {"id": "CAL-A01", "group": "answerable", "kind": "exact", "question": "Which catalog part number is the red inspection light for the Prism P30?", "sources": ["AsterVale_Parts_Catalog.pdf p3"]},
     {"id": "CAL-A02", "group": "answerable", "kind": "exact", "question": "Which request header field, originally defined so HTTP/1.0 caches could receive a no-cache request, does RFC 9111 deprecate?", "sources": ["rfc9111.pdf 5.4"]},

@@ -4,11 +4,15 @@ Runs the real HybridRetriever with the env's default RetrievalConfig for one acc
 eval/calibration_questions.json (NOT golden) and then the golden questions, unchanged. The
 threshold comes from the calibration set only; the golden counts are reported, never tuned on.
 
-    python -m scripts.calibrate_threshold --user-id <uuid> [--margin 1.0]
+Rule: the 80th percentile of the off-topic logits, rounded down to a multiple of 0.5, and never
+above the lowest answerable logit minus 1.0 (refusing an answerable question is the worse error).
+
+    python -m scripts.calibrate_threshold --user-id <uuid>
 """
 
 import argparse
 import json
+import math
 import statistics
 import sys
 from pathlib import Path
@@ -43,15 +47,27 @@ def overlap(a: list[float], b: list[float]) -> tuple[float, float] | None:
     return (lo, hi) if lo <= hi else None
 
 
-def recommend(answerable: list[float], margin: float) -> float:
-    """Below every answerable score by ``margin``: never refuse a known-answerable question."""
-    return min(answerable) - margin
+OFF_TOPIC_PERCENTILE = 80
+ROUND_TO = 0.5
+ANSWERABLE_MARGIN = 1.0
+
+
+def percentile(values: list[float], pct: int) -> float:
+    """Linear interpolation between closest ranks (statistics.quantiles, inclusive)."""
+    if len(values) == 1:
+        return values[0]
+    return statistics.quantiles(values, n=100, method="inclusive")[pct - 1]
+
+
+def recommend(answerable: list[float], off_topic: list[float]) -> float:
+    """The off-topic 80th percentile rounded down to 0.5, capped below every answerable score."""
+    by_off_topic = math.floor(percentile(off_topic, OFF_TOPIC_PERCENTILE) / ROUND_TO) * ROUND_TO
+    return min(by_off_topic, min(answerable) - ANSWERABLE_MARGIN)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--user-id", type=UUID, required=True)
-    parser.add_argument("--margin", type=float, default=1.0)
     parser.add_argument(
         "--calibration", type=Path, default=_REPO_ROOT / "eval/calibration_questions.json"
     )
@@ -107,8 +123,14 @@ def main() -> int:
         lowest = sorted(by_group["answerable"], key=lambda p: p[1])[:3]
         print("  lowest answerable: " + ", ".join(f"{i} ({s:.2f})" for i, s in lowest))
 
-        threshold = recommend(answerable, args.margin)
-        print(f"\nRecommended threshold: {threshold:.2f} (lowest answerable - {args.margin})")
+        off_topic = [s for _, s in by_group["off_topic"]]
+        threshold = recommend(answerable, off_topic)
+        print(
+            f"\nRecommended threshold: {threshold:.2f} (off-topic p{OFF_TOPIC_PERCENTILE} = "
+            f"{percentile(off_topic, OFF_TOPIC_PERCENTILE):.2f}, rounded down to {ROUND_TO}; "
+            f"cap = lowest answerable - {ANSWERABLE_MARGIN} = "
+            f"{min(answerable) - ANSWERABLE_MARGIN:.2f})"
+        )
         for group in GROUPS[1:]:
             values = [s for _, s in by_group[group]]
             refused = sum(s < threshold for s in values)
