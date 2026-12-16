@@ -54,6 +54,9 @@ beforeEach(() => {
   queryBodies = []
   fetchMock.mockImplementation(async (url, init) => {
     if (url === '/api/documents') return jsonResponse(docs)
+    // The source panel's requests (covered in SourcePanel.test.tsx): the saved passage shows.
+    if (String(url).startsWith('/api/documents/'))
+      return jsonResponse({ detail: 'Not found.' }, 404)
     queryBodies.push(JSON.parse(String(init?.body)))
     if (queryReply) return queryReply()
     signal = init!.signal!

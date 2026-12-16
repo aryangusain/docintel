@@ -18,6 +18,7 @@ from app.api.errors import register_error_handlers
 from app.api.limits import MULTIPART_OVERHEAD_BYTES, BodyLimit, BodySizeLimitMiddleware
 from app.api.query import MAX_QUERY_BODY_BYTES, QUERY_PATH
 from app.api.query import router as query_router
+from app.api.sources import router as sources_router
 from app.core.config import get_settings
 from app.core.logs import configure_logging
 from app.db.documents import PostgresDocumentRepository, create_pool
@@ -133,6 +134,7 @@ def create_app() -> FastAPI:
 
     app.include_router(documents_router)
     app.include_router(query_router)
+    app.include_router(sources_router)
     return app
 
 

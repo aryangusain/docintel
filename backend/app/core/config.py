@@ -92,6 +92,8 @@ class Settings(BaseSettings):
     db_insert_timeout_seconds: float = Field(default=60, gt=0)
     storage_timeout_seconds: float = Field(default=10, gt=0)
     external_max_retries: int = Field(default=2, ge=0)
+    # Lifetime of a signed PDF link; the open source panel fetches a new one before it ends.
+    signed_url_seconds: int = Field(default=300, ge=60, le=3600)
 
     # Gemini. The model name always comes from env; never hardcoded.
     gemini_api_key: SecretStr = SecretStr("")
