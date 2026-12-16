@@ -76,7 +76,7 @@ class GoldenItem(BaseModel):
 @dataclass(frozen=True)
 class Golden:
     items: tuple[GoldenItem, ...]
-    sha256: str  # of the file bytes: the run's dataset_version
+    sha256: str  # of the file bytes with CRLF as LF: the run's dataset_version
 
     @property
     def answerable(self) -> list[GoldenItem]:
@@ -124,4 +124,5 @@ def load_golden(path: Path) -> Golden:
         errors.append("no rows")
     if errors:
         raise GoldenValidationError(errors)
-    return Golden(tuple(items), hashlib.sha256(data).hexdigest())
+    # CRLF -> LF: a Windows checkout (core.autocrlf) and Linux must give the same dataset_version.
+    return Golden(tuple(items), hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest())

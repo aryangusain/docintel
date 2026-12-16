@@ -45,7 +45,7 @@ def errors(tmp_path: Path, *rows: dict) -> list[str]:
 def test_valid_rows_load_with_counts_and_hash(tmp_path: Path) -> None:
     path = write(tmp_path, ANSWERABLE, UNANSWERABLE)
     golden = load_golden(path)
-    assert golden.sha256 == hashlib.sha256(path.read_bytes()).hexdigest()
+    assert golden.sha256 == hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
     assert golden.counts() == {
         "questions": 2,
         "answerable": 1,
@@ -54,6 +54,14 @@ def test_valid_rows_load_with_counts_and_hash(tmp_path: Path) -> None:
     }
     assert [i.id for i in golden.answerable] == ["DI-001"]
     assert golden.source_files() == {"a.pdf"}
+
+
+def test_lf_and_crlf_copies_give_the_same_hash(tmp_path: Path) -> None:
+    body = "".join(json.dumps(r) + "\n" for r in (ANSWERABLE, UNANSWERABLE)).encode()
+    lf, crlf = tmp_path / "lf.jsonl", tmp_path / "crlf.jsonl"
+    lf.write_bytes(body)  # bytes: write_text would turn \n into CRLF on Windows
+    crlf.write_bytes(body.replace(b"\n", b"\r\n"))
+    assert load_golden(crlf).sha256 == load_golden(lf).sha256
 
 
 def source(**fields: object) -> dict:
