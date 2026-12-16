@@ -178,9 +178,16 @@ def test_env_flows_into_retrieval_defaults(clean_env: pytest.MonkeyPatch) -> Non
     assert cfg.abstain_score_threshold == -2.0
 
 
-def test_invalid_retrieval_env_fails_at_construction(clean_env: pytest.MonkeyPatch) -> None:
-    clean_env.setenv("FINAL_CONTEXT_CHUNKS", "50")
-    with pytest.raises(ValidationError):
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [("FINAL_CONTEXT_CHUNKS", "50"), ("RERANK_CANDIDATES", "40"), ("CONTEXT_TOKEN_BUDGET", "9000")],
+)
+def test_invalid_retrieval_env_fails_at_construction(
+    clean_env: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    # Settings is built first thing in lifespan, so this stops startup, naming the field.
+    clean_env.setenv(name, value)
+    with pytest.raises(ValidationError, match=name.lower()):
         make_settings()
 
 

@@ -116,6 +116,31 @@ def test_other_negations_are_checked_too(word: str) -> None:
     assert kept(b, a) == [b, a]
 
 
+@pytest.mark.parametrize(
+    ("left", "right"),
+    [
+        ("operators can restart the unit", "operators can't restart the unit"),
+        ("operators can restart the unit", "operators can’t restart the unit"),  # curly
+        ("the warranty does cover water damage", "the warranty doesn't cover water damage"),
+        ("store it at 5 degrees overnight", "store it at -5 degrees overnight"),
+        ("keep the pressure < 5 bar at all times", "keep the pressure > 5 bar at all times"),
+        ("the surcharge is 5 % of the total", "the surcharge is 5 $ of the total"),
+    ],
+    ids=["cant", "cant-curly", "doesnt", "minus", "lt-gt", "percent-dollar"],
+)
+@pytest.mark.parametrize("swap", [False, True], ids=["left-first", "right-first"])
+def test_contractions_and_symbols_are_not_ignored(left: str, right: str, swap: bool) -> None:
+    a, b = chunk(f"{HEAD} {left} {TAIL}"), chunk(f"{HEAD} {right} {TAIL}")
+    first, second = (b, a) if swap else (a, b)
+    assert kept(first, second) == [first, second]
+
+
+def test_known_limit_ordinary_word_changes_are_still_dropped() -> None:
+    a = chunk(f"{HEAD} the filter is serviced monthly {TAIL}")
+    b = chunk(f"{HEAD} the filter is serviced weekly {TAIL}")
+    assert kept(a, b) == [a]
+
+
 def test_longer_a_with_numbers_outside_the_copied_part_still_drops_b() -> None:
     # A's own numbers far from what B copies must not keep a real near-copy alive.
     a = chunk(f"{words('intro', 60)} version 7 released 2026 {HEAD} by staff {TAIL}")

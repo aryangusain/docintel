@@ -5,14 +5,19 @@ Dedup walks the list best first and drops chunk B if it duplicates a chunk A alr
 1. Same document, page and section with overlapping character ranges: B is a duplicate only if
    its range lies inside A's. Neighbors that merely overlap are the normal chunking overlap and
    are always kept, however short B is.
-2. Otherwise, compare words (casefolded ``\\w+``):
+2. Otherwise, compare tokens (casefolded): words with contractions kept whole ("can't" is one
+   token) and every symbol as its own token ("-", "<", "%"), so punctuation is not ignored:
    - identical or fully contained (B's words occur in order inside A's): duplicate;
    - near-copy: at least 90% of B's 5-word sequences appear in A, AND no 5-word sequence
      holding a digit or a negation word differs, checked both ways (B's against A, and A's
-     against B within the part of A that B copies). So "20 days" vs "25 days" or "must" vs
-     "must not" is never hidden;
+     against B within the part of A that B copies). Negations are not, no, never, without,
+     except, cannot and any word ending in "n't". So "20 days" / "25 days", "must" / "must
+     not", "can" / "can't", "5" / "-5" or "< 5 bar" / "> 5 bar" is never hidden;
    - B with fewer than 5 words is a duplicate only if fully contained;
-   - B with no words at all is a duplicate only if its stripped text is identical.
+   - B with no tokens at all is a duplicate only if its stripped text is identical.
+
+Known limit: near-copies that differ only in ordinary words ("serviced monthly" / "serviced
+weekly") are still dropped. Catching those would need meaning, not token rules.
 """
 
 import re
@@ -24,7 +29,8 @@ SHINGLE_WORDS = 5
 NEAR_COPY_SHARE = 0.9
 NEGATIONS = frozenset({"not", "no", "never", "without", "except", "cannot"})
 
-_WORD = re.compile(r"\w+")
+# Words with contractions whole (straight or curly apostrophe), and each symbol as a token.
+_WORD = re.compile(r"\w+(?:['’]\w+)*|[^\w\s]")
 type _Shingle = tuple[str, ...]
 
 
@@ -107,4 +113,7 @@ def _shingle_positions(words: list[str]) -> dict[_Shingle, list[int]]:
 
 
 def _sensitive(shingle: _Shingle) -> bool:
-    return any(w in NEGATIONS or any(ch.isdigit() for ch in w) for w in shingle)
+    return any(
+        w in NEGATIONS or w.endswith(("n't", "n’t")) or any(ch.isdigit() for ch in w)
+        for w in shingle
+    )
