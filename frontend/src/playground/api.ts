@@ -104,8 +104,10 @@ export function isPlaygroundResult(v: unknown): v is PlaygroundResult {
 }
 
 export function location(chunk: PlaygroundChunk): string {
-  if (chunk.page_number !== null) return `p. ${chunk.page_number}`
-  return chunk.section ?? ''
+  // Both when both exist, so two chunks from one file are easier to tell apart.
+  return [chunk.page_number !== null && `p. ${chunk.page_number}`, chunk.section]
+    .filter(Boolean)
+    .join(' · ')
 }
 
 export function formatScore(score: number | null, digits: number): string {

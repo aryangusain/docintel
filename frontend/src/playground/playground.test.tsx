@@ -7,6 +7,7 @@ import { GENERIC_ERROR } from '../lib/api'
 import { jsonResponse } from '../test/http'
 import { makeSession, resetAuth } from '../test/supabaseMock'
 import type { PlaygroundResult, StageTrace } from './api'
+import { compareRows } from './compare'
 
 vi.mock('../lib/supabase', () => import('../test/supabaseMock'))
 
@@ -17,7 +18,7 @@ function chunk(filename: string, text: string, page: number | null = 1) {
   return {
     filename,
     page_number: page,
-    section: page === null ? 'Intro' : null,
+    section: page === null ? 'Intro' : page === 3 ? 'Caching' : null,
     text,
     token_count: 42,
   }
@@ -111,8 +112,18 @@ async function runQuery(question = 'How often is the pump serviced?') {
   await waitFor(() => expect(bodies).toHaveLength(1))
 }
 
-const column = (name: string) => screen.findByRole('region', { name })
-const rows = (region: HTMLElement) => within(region).getAllByRole('row').slice(1) // no header
+const table = () => screen.findByRole('table', { name: 'Retrieval comparison' })
+// Chunk rows only: no header, no expanded detail rows.
+const rows = (t: HTMLElement) =>
+  within(t)
+    .getAllByRole('row')
+    .filter((r) => within(r).queryAllByRole('button', { name: /^Details for/ }).length > 0)
+// Key, then the four rank cells: Semantic, Keyword, Hybrid, Reranked.
+const ranks = (row: HTMLElement) => {
+  const cells = within(row).getAllByRole('cell')
+  return [cells[0], ...cells.slice(2)].map((c) => c.textContent)
+}
+const notes = () => screen.queryAllByRole('note').map((n) => n.textContent)
 
 describe('playground', () => {
   it('has a nav entry', async () => {
@@ -120,54 +131,281 @@ describe('playground', () => {
     expect(screen.getByRole('link', { name: 'Playground' })).toHaveAttribute('href', '/playground')
   })
 
-  it('renders the four columns with ranks, scores and shared chunk keys', async () => {
+  it('shows each chunk once, with every stage rank in its own column', async () => {
     await runQuery()
-    const semantic = await column('Semantic')
-    expect(rows(semantic).map((r) => r.textContent)).toEqual([
-      expect.stringMatching(/^10\.900C1manual\.pdf p\. 1/),
-      expect.stringMatching(/^20\.800C2notes\.txt Intro/),
+    const t = await table()
+    // c: keyword 1, hybrid 2, reranked 1. a: 1, 2, 1, 2. b: 2, absent, 3, 3.
+    expect(rows(t).map(ranks)).toEqual([
+      ['C1', '–', '1', '2', '1'],
+      ['C2', '1', '2', '1', '2'],
+      ['C3', '2', '–', '3', '3'],
     ])
-    const keyword = await column('Keyword')
-    expect(rows(keyword)[0]).toHaveTextContent(/^10\.500C3/)
-    expect(rows(keyword)[1]).toHaveTextContent(/^20\.250C1/) // same chunk, same key
-    const hybrid = await column('Hybrid (RRF)')
-    expect(rows(hybrid)[0]).toHaveTextContent(/^10\.0325C1/)
-    const reranked = await column('Reranked')
-    expect(rows(reranked).map((r) => r.textContent?.slice(0, 7))).toEqual([
-      '13.21C3',
-      '2-1.50C',
-      '3-9.00C',
-    ])
+    expect(rows(t)[1]).toHaveTextContent('manual.pdf')
+    expect(rows(t)[1]).toHaveTextContent('p. 1')
+    expect(rows(t)[2]).toHaveTextContent('notes.txt')
+    expect(rows(t)[2]).toHaveTextContent('Intro') // section when there is no page
+    expect(rows(t)[0]).toHaveTextContent('p. 3 · Caching') // both when both exist
+    expect(screen.getByText('Ordered by reranked, then hybrid, then semantic, then keyword rank.'))
   })
 
-  it('shows rank movement in the hybrid and reranked columns', async () => {
-    await runQuery()
-    const hybrid = await column('Hybrid (RRF)')
-    expect(rows(hybrid)[0]).toHaveTextContent('dense #1 · keyword #2')
-    expect(rows(hybrid)[1]).toHaveTextContent('dense – · keyword #1')
-    const reranked = await column('Reranked')
-    expect(rows(reranked)[0]).toHaveTextContent('hybrid #2')
-  })
-
-  it('shows skipped stages and a failed rerank with its reason', async () => {
+  it('takes ranks and scores from the response, never from list positions', async () => {
     reply = () =>
       jsonResponse(
         result({
           stages: trace({
-            keyword: { status: 'skipped', items: [] },
-            fusion: { status: 'skipped' },
-            rerank: { status: 'failed', reason: 'busy', items: [item('a', 1, null)] },
+            // Out of order and with gaps: the table must show what the API says.
+            dense: { items: [item('b', 9, 0.8), item('a', 4, 0.9)] },
+          }),
+        }),
+      )
+    await runQuery()
+    const t = await table()
+    expect(rows(t).map(ranks)).toEqual([
+      ['C1', '–', '1', '2', '1'],
+      ['C2', '4', '2', '1', '2'],
+      ['C3', '9', '–', '3', '3'],
+    ])
+    fireEvent.click(within(t).getByRole('button', { name: 'Details for C2' }))
+    const details = within(t).getByText('Semantic score').closest('dl')!
+    expect(details).toHaveTextContent('Semantic score0.900')
+    expect(details).toHaveTextContent('Keyword score0.250')
+    expect(details).toHaveTextContent('Hybrid score0.0325')
+    expect(details).toHaveTextContent('Reranked score-1.50')
+  })
+
+  it('shows "–" for a chunk missing from a stage that ran, never 0', async () => {
+    await runQuery()
+    const t = await table()
+    fireEvent.click(within(t).getByRole('button', { name: 'Details for C3' })) // b, no keyword hit
+    expect(within(t).getByText('Keyword score').closest('div')).toHaveTextContent(
+      'Keyword score– (not in this list)',
+    )
+    expect(
+      within(t)
+        .queryAllByRole('cell')
+        .map((c) => c.textContent),
+    ).not.toContain('0')
+    expect(screen.getByText(/“–”: the stage ran but this chunk is not in its list/))
+  })
+
+  it('shows a failed reranker as Failed and never calls the hybrid order reranked', async () => {
+    reply = () =>
+      jsonResponse(
+        result({
+          stages: trace({
+            // Failed rerank keeps the fused order, without scores.
+            rerank: {
+              status: 'failed',
+              reason: 'busy',
+              items: [item('a', 1, null), item('c', 2, null), item('b', 3, null)],
+            },
           }),
           top_score: null,
         }),
       )
     await runQuery()
-    expect(within(await column('Keyword')).getByText('Skipped')).toBeInTheDocument()
-    expect(within(await column('Hybrid (RRF)')).getByText('Skipped')).toBeInTheDocument()
-    const reranked = await column('Reranked')
-    expect(within(reranked).getByRole('note')).toHaveTextContent('Reranker busy')
-    expect(rows(reranked)[0]).toHaveTextContent(/^1–C1/)
+    const t = await table()
+    expect(rows(t).map(ranks)).toEqual([
+      ['C1', '1', '2', '1', 'Failed'],
+      ['C2', '–', '1', '2', 'Failed'],
+      ['C3', '2', '–', '3', 'Failed'],
+    ])
+    expect(notes()).toContain('Reranker busy: fused order kept. Nothing was reranked.')
+    expect(screen.getByText('Ordered by hybrid, then semantic, then keyword rank.'))
+    expect(screen.queryByText(/reranked rank|reranked\b.*then/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/are kept and reranked/)).not.toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'The hybrid list keeps only the top 15 candidates, so “–” under Hybrid does not always mean a poor match.',
+      ),
+    )
+    fireEvent.click(within(t).getByRole('button', { name: 'Details for C1' }))
+    expect(within(t).getByText('Reranked score').closest('div')).toHaveTextContent(
+      'Reranked scoreFailed',
+    )
     expect(screen.getByText('– (threshold -8.50)')).toBeInTheDocument()
+  })
+
+  it('shows reranking turned off as Off, in hybrid order', async () => {
+    reply = () =>
+      jsonResponse(
+        result({
+          stages: trace({
+            // Skipped: the items are the fused order passed through, not a reranking.
+            rerank: {
+              status: 'skipped',
+              items: [item('a', 1, 0.0325), item('c', 2, 0.0164), item('b', 3, 0.0161)],
+            },
+          }),
+        }),
+      )
+    await runQuery()
+    const t = await table()
+    expect(rows(t).map(ranks)).toEqual([
+      ['C1', '1', '2', '1', 'Off'],
+      ['C2', '–', '1', '2', 'Off'],
+      ['C3', '2', '–', '3', 'Off'],
+    ])
+    expect(notes()).toContain('Reranking was off for this run: nothing was reranked.')
+    expect(screen.getByText('Ordered by hybrid, then semantic, then keyword rank.'))
+  })
+
+  it('shows keyword search turned off as Off under Keyword and Hybrid', async () => {
+    reply = () =>
+      jsonResponse(
+        result({
+          config: { ...result().config, use_keyword: false, use_rrf: false, rerank_candidates: 7 },
+          stages: trace({
+            keyword: { status: 'skipped', items: [] },
+            fusion: { status: 'skipped', items: [item('a', 1, null), item('b', 2, null)] },
+            rerank: { items: [item('b', 1, 1.5), item('a', 2, -2)] },
+            dedup: { items: [item('b', 1, 1.5), item('a', 2, -2)] },
+            final: { items: [item('b', 1, 1.5), item('a', 2, -2)] },
+            budget: { items: [item('b', 1, 1.5)] },
+          }),
+        }),
+      )
+    await runQuery()
+    const t = await table()
+    expect(rows(t).map(ranks)).toEqual([
+      ['C1', '2', 'Off', 'Off', '1'],
+      ['C2', '1', 'Off', 'Off', '2'],
+    ])
+    expect(notes()).toContain('Keyword search was off for this run, so there is no hybrid list.')
+    expect(screen.getByText('Ordered by reranked, then semantic rank.'))
+    // The number comes from the response's settings, not a constant.
+    expect(
+      screen.getByText(
+        'Only the top 7 semantic candidates are reranked, so “–” under Reranked does not always mean a poor match.',
+      ),
+    )
+  })
+
+  it('says how many hybrid candidates are reranked, from the response settings', async () => {
+    reply = () => jsonResponse(result({ config: { ...result().config, rerank_candidates: 12 } }))
+    await runQuery()
+    await table()
+    expect(
+      screen.getByText(
+        'Only the top 12 hybrid candidates are kept and reranked, so “–” under Hybrid or Reranked does not always mean a poor match.',
+      ),
+    )
+  })
+
+  it('marks in-context rows from the final context, even beyond the first 10 rows', async () => {
+    const ids = Array.from({ length: 12 }, (_, i) => `x${String(i + 1).padStart(2, '0')}`)
+    const ranked = ids.map((id, i) => item(id, i + 1, 1 - i / 100))
+    reply = () =>
+      jsonResponse(
+        result({
+          stages: trace({
+            dense: { items: ranked },
+            keyword: { items: [] },
+            fusion: { items: ranked },
+            rerank: { status: 'skipped', items: ranked },
+            dedup: { items: ranked },
+            final: { items: [item('x02', 1, null), item('x12', 2, null)] },
+            budget: { items: [item('x12', 1, null)] }, // x02 dropped by the budget
+          }),
+          chunks: Object.fromEntries(ids.map((id) => [id, chunk(`${id}.txt`, `text ${id}`)])),
+        }),
+      )
+    await runQuery()
+    const t = await table()
+    expect(rows(t)).toHaveLength(10)
+    expect(rows(t)[0]).not.toHaveTextContent(/In context|Dropped/)
+    expect(rows(t)[1]).toHaveTextContent('Dropped by budget')
+    const final = screen.getByRole('region', { name: 'Final context' })
+    const listed = within(final).getAllByRole('listitem')
+    expect(listed[1]).toHaveTextContent('x12.txt')
+    expect(listed[1]).toHaveTextContent('C12')
+    expect(listed[1]).toHaveTextContent('In context')
+    fireEvent.click(screen.getByRole('button', { name: 'Show all 12' }))
+    expect(rows(t)).toHaveLength(12)
+    expect(rows(t)[11]).toHaveTextContent('x12.txt')
+    expect(rows(t)[11]).toHaveTextContent('In context')
+    expect(rows(t).filter((r) => r.textContent?.includes('In context'))).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Show top 10' }))
+    expect(rows(t)).toHaveLength(10)
+  })
+
+  it('orders rows the same way whatever order the stages list them in', () => {
+    const shuffled = result({
+      stages: trace({
+        dense: { items: [item('b', 2, 0.8), item('a', 1, 0.9)] },
+        rerank: { items: [item('b', 3, -9), item('c', 1, 3.21), item('a', 2, -1.5)] },
+      }),
+    })
+    const order = (r: PlaygroundResult) => compareRows(r).map((row) => [row.key, row.chunkId])
+    expect(order(shuffled)).toEqual([
+      ['C1', 'c'],
+      ['C2', 'a'],
+      ['C3', 'b'],
+    ])
+    expect(order(shuffled)).toEqual(order(result()))
+    // Equal on every rank: the chunk id decides, so ties never swap between renders.
+    const tied = result({
+      stages: trace({
+        dense: { items: [item('b', 1, 0.5), item('a', 1, 0.5)] },
+        keyword: { items: [] },
+        fusion: { status: 'skipped', items: [] },
+        rerank: { status: 'skipped', items: [] },
+        dedup: { items: [] },
+        final: { items: [] },
+        budget: { items: [] },
+      }),
+    })
+    expect(order(tied)).toEqual([
+      ['C1', 'a'],
+      ['C2', 'b'],
+    ])
+  })
+
+  it('keeps Advanced settings closed and says when they differ from the defaults', async () => {
+    render(
+      <AuthProvider>
+        <MemoryRouter initialEntries={['/playground']}>
+          <AppRoutes />
+        </MemoryRouter>
+      </AuthProvider>,
+    )
+    const details = (await screen.findByText('Advanced settings')).closest('details')!
+    expect(details).not.toHaveAttribute('open')
+    expect(screen.queryByText('Modified')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText('Reranking'))
+    expect(screen.getByText('Modified')).toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText('Reranking'))
+    expect(screen.queryByText('Modified')).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('RRF k'), { target: { value: '30' } })
+    expect(screen.getByText('Modified')).toBeInTheDocument()
+  })
+
+  it('opens Advanced settings and focuses an invalid field instead of sending', async () => {
+    render(
+      <AuthProvider>
+        <MemoryRouter initialEntries={['/playground']}>
+          <AppRoutes />
+        </MemoryRouter>
+      </AuthProvider>,
+    )
+    fireEvent.change(await screen.findByLabelText('Question'), { target: { value: 'q' } })
+    const field = screen.getByLabelText('Rerank candidates')
+    fireEvent.change(field, { target: { value: '31' } }) // the backend allows at most 30
+    const details = screen.getByText('Advanced settings').closest('details')!
+    expect(details).not.toHaveAttribute('open')
+    fireEvent.click(screen.getByRole('button', { name: 'Run retrieval' }))
+    expect(details).toHaveAttribute('open')
+    expect(field).toHaveFocus()
+    expect(field).toHaveAttribute('aria-invalid', 'true')
+    expect(field).toHaveAccessibleDescription(
+      'Enter a whole number from 1 to 30, or leave it empty for the default.',
+    )
+    expect(bodies).toHaveLength(0)
+    fireEvent.change(field, { target: { value: '30' } })
+    expect(field).not.toHaveAttribute('aria-invalid')
+    fireEvent.click(screen.getByRole('button', { name: 'Run retrieval' }))
+    await waitFor(() => expect(bodies).toHaveLength(1))
+    expect(bodies[0]).toMatchObject({ retrieval: { rerank_candidates: 30 } })
   })
 
   it('shows the final context, timings and layer 1 result', async () => {
@@ -270,34 +508,35 @@ describe('playground', () => {
     reply = () => jsonResponse(bad)
     await runQuery()
     expect(await screen.findByRole('alert')).toHaveTextContent(GENERIC_ERROR)
-    expect(screen.queryByRole('region', { name: 'Semantic' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
   })
 
-  it('expands a row with a focusable button to show the full text', async () => {
+  it('expands a row with a named, focusable button to show the full text', async () => {
     await runQuery()
-    const semantic = await column('Semantic')
-    const toggle = within(semantic).getAllByRole('button')[0]
+    const t = await table()
+    const toggle = within(t).getByRole('button', { name: 'Details for C2' })
     toggle.focus()
     expect(toggle).toHaveFocus()
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     fireEvent.click(toggle) // Enter and Space activate a native button
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
     expect(
-      within(semantic).getByText('Pump service every 37 days. More text follows here.', {
+      within(t).getByText('Pump service every 37 days. More text follows here.', {
         selector: 'p',
       }),
     ).toBeInTheDocument()
     fireEvent.click(toggle)
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(within(t).queryByText(/Pump service/)).not.toBeInTheDocument()
   })
 
   it('renders chunk text and filenames as text, never as HTML', async () => {
     await runQuery()
-    const keyword = await column('Keyword')
-    fireEvent.click(within(keyword).getAllByRole('button')[0])
+    const t = await table()
+    fireEvent.click(within(t).getByRole('button', { name: 'Details for C1' }))
     expect(document.querySelector('main img, main b')).toBeNull()
-    expect(within(keyword).getByText(HOSTILE, { selector: 'p' })).toBeInTheDocument()
-    expect(within(keyword).getAllByText(/<b>evil<\/b>\.docx/).length).toBeGreaterThan(0)
+    expect(within(t).getByText(HOSTILE, { selector: 'p' })).toBeInTheDocument()
+    expect(within(t).getAllByText(/<b>evil<\/b>\.docx/).length).toBeGreaterThan(0)
   })
 
   it('says the LLM would be called when layer 1 passes', async () => {
@@ -309,7 +548,7 @@ describe('playground', () => {
 
   it('shows the question the results belong to, as plain text', async () => {
     await runQuery('<b>pump</b> interval?')
-    await column('Semantic')
+    await table()
     expect(screen.getByText('<b>pump</b> interval?', { selector: 'p' })).toHaveTextContent(
       'Results for: <b>pump</b> interval?',
     )
@@ -318,7 +557,7 @@ describe('playground', () => {
 
   it('clears the previous result when a new run starts, so a failure shows no old results', async () => {
     await runQuery('first question')
-    await column('Semantic')
+    await table()
     let release!: () => void
     reply = () => jsonResponse({ detail: [{ msg: 'Value error, bad combination' }] }, 422)
     const pending = new Promise<void>((resolve) => (release = resolve))
@@ -330,13 +569,11 @@ describe('playground', () => {
     fireEvent.change(screen.getByLabelText('Question'), { target: { value: 'second question' } })
     fireEvent.click(screen.getByRole('button', { name: 'Run retrieval' }))
     // While the second run is in flight, the first run's results are already gone.
-    await waitFor(() =>
-      expect(screen.queryByRole('region', { name: 'Semantic' })).not.toBeInTheDocument(),
-    )
+    await waitFor(() => expect(screen.queryByRole('table')).not.toBeInTheDocument())
     expect(screen.queryByText(/Results for:/)).not.toBeInTheDocument()
     release()
     expect(await screen.findByRole('alert')).toHaveTextContent('Value error, bad combination')
-    expect(screen.queryByRole('region', { name: 'Semantic' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
     expect(screen.queryByText(/first question/, { selector: 'p' })).not.toBeInTheDocument()
   })
 })

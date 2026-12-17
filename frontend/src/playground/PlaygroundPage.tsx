@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react'
-import { CircleCheck, CircleMinus } from 'lucide-react'
+import { flushSync } from 'react-dom'
+import { ChevronRight, CircleCheck, CircleMinus } from 'lucide-react'
 import { DocumentFilter } from '../chat/DocumentFilter'
+import { PageHeader } from '../components/PageHeader'
 import { listDocuments, type DocumentItem } from '../documents/api'
 import { errorText } from '../lib/api'
 import {
@@ -14,21 +16,11 @@ import {
   type PlaygroundResult,
   type StageName,
   type Toggle,
-  type TraceItem,
 } from './api'
-import { StageTable } from './StageTable'
-import { PageHeader } from '../components/PageHeader'
+import { ComparisonTable } from './ComparisonTable'
+import { compareRows } from './compare'
 
 const MAX_QUESTION_CHARS = 1000
-const STAGE_ORDER: StageName[] = [
-  'dense',
-  'keyword',
-  'fusion',
-  'rerank',
-  'dedup',
-  'final',
-  'budget',
-]
 
 const NUMBER_LABELS: Record<NumberField, string> = {
   dense_candidates: 'Dense candidates',
@@ -38,11 +30,27 @@ const NUMBER_LABELS: Record<NumberField, string> = {
   rrf_k: 'RRF k',
   context_token_budget: 'Token budget',
 }
+// Upper bounds mirror the backend's RetrievalConfig; the server stays authoritative and also
+// checks the rules between fields (for example final chunks <= rerank candidates).
+const NUMBER_MAX: Record<NumberField, number> = {
+  dense_candidates: 100,
+  keyword_candidates: 100,
+  rerank_candidates: 30,
+  final_context_chunks: 20,
+  rrf_k: 1000,
+  context_token_budget: 8000,
+}
 const TOGGLE_LABELS: Record<Toggle, string> = {
   use_keyword: 'Keyword search',
   use_rrf: 'RRF fusion',
   use_rerank: 'Reranking',
   use_dedup: 'Dedup',
+}
+
+const FAILURE: Record<string, string> = {
+  busy: 'Reranker busy: fused order kept.',
+  load_failed: 'Reranker failed to load: fused order kept.',
+  error: 'Reranker error: fused order kept.',
 }
 
 const EMPTY_NUMBERS = Object.fromEntries(NUMBER_FIELDS.map((f) => [f, ''])) as Record<
@@ -56,13 +64,17 @@ function overridesFrom(numbers: Record<NumberField, string>, toggles: Record<Tog
     ...toggles,
     use_rrf: toggles.use_keyword && toggles.use_rrf, // RRF needs keyword search
   }
-  // An empty field keeps the server default; anything else goes as typed (the server checks it).
+  // An empty field keeps the server default; anything else was checked before sending.
   for (const f of NUMBER_FIELDS) if (numbers[f].trim() !== '') out[f] = Number(numbers[f])
   return out
 }
 
-function ranks(items: TraceItem[] | undefined): Map<string, number> {
-  return new Map((items ?? []).map((i) => [i.chunk_id, i.rank]))
+/** Empty (server default) or a whole number within the backend's bounds. */
+function validNumber(value: string, field: NumberField, input: HTMLInputElement | null): boolean {
+  if (input?.validity.badInput) return false // the browser could not parse what was typed
+  const v = value.trim()
+  if (v === '') return true
+  return /^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= NUMBER_MAX[field]
 }
 
 const ms = (value: number | null | undefined) => (value == null ? '–' : `${value.toFixed(0)} ms`)
@@ -73,11 +85,15 @@ export function PlaygroundPage() {
   const [selected, setSelected] = useState<string[]>([])
   const [numbers, setNumbers] = useState(EMPTY_NUMBERS)
   const [toggles, setToggles] = useState(ALL_ON)
+  const [advancedOpen, setAdvancedOpen] = useState(false)
+  const [fieldError, setFieldError] = useState<NumberField | null>(null)
   const [result, setResult] = useState<PlaygroundResult | null>(null)
+  const [runId, setRunId] = useState(0) // a new table (collapsed, top rows) for every run
   const [asked, setAsked] = useState('') // the question the shown result belongs to
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const controllerRef = useRef<AbortController | null>(null)
+  const fieldRefs = useRef(new Map<NumberField, HTMLInputElement>())
   const id = useId()
 
   const applyDocuments = useCallback((all: DocumentItem[]) => {
@@ -99,6 +115,19 @@ export function PlaygroundPage() {
     event.preventDefault()
     const q = question.trim()
     if (!q || busy) return
+    const invalid = NUMBER_FIELDS.find(
+      (f) => !validNumber(numbers[f], f, fieldRefs.current.get(f) ?? null),
+    )
+    if (invalid) {
+      // The field may sit in the closed section: open it first, then focus the field.
+      flushSync(() => {
+        setAdvancedOpen(true)
+        setFieldError(invalid)
+      })
+      fieldRefs.current.get(invalid)?.focus()
+      return
+    }
+    setFieldError(null)
     controllerRef.current?.abort()
     const controller = new AbortController()
     controllerRef.current = controller
@@ -113,6 +142,7 @@ export function PlaygroundPage() {
         controller.signal,
       )
       setResult(out)
+      setRunId((n) => n + 1)
       setAsked(q)
     } catch (err) {
       if (!controller.signal.aborted) setError(errorText(err))
@@ -124,33 +154,56 @@ export function PlaygroundPage() {
   const view = useMemo(() => {
     if (!result) return null
     const stage = (name: StageName) => result.stages.find((s) => s.stage === name)
-    // C1…Cn by first appearance, the same in every column.
-    const keys = new Map<string, string>()
-    for (const name of STAGE_ORDER)
-      for (const item of stage(name)?.items ?? [])
-        if (!keys.has(item.chunk_id)) keys.set(item.chunk_id, `C${keys.size + 1}`)
-    return {
-      stage,
-      keys,
-      dense: ranks(stage('dense')?.items),
-      keyword: ranks(stage('keyword')?.items),
-      fusion: ranks(stage('fusion')?.items),
-      budget: ranks(stage('budget')?.items),
-    }
+    const rows = compareRows(result)
+    return { stage, rows, keys: new Map(rows.map((r) => [r.chunkId, r.key])) }
   }, [result])
 
-  const rank = (map: Map<string, number>, chunkId: string) => {
-    const r = map.get(chunkId)
-    return r === undefined ? '–' : `#${r}`
+  const modified =
+    NUMBER_FIELDS.some((f) => numbers[f].trim() !== '') || TOGGLES.some((t) => !toggles[t])
+
+  const notes: { text: string; failed?: boolean }[] = []
+  let order = ''
+  let cutoff = ''
+  if (result && view) {
+    const status = (name: StageName) => view.stage(name)?.status ?? 'skipped'
+    const ran = (name: StageName) => status(name) === 'ok'
+    // Only stages that ran give an order: a failed or skipped rerank never orders the rows.
+    order = `Ordered by ${[
+      ran('rerank') && 'reranked',
+      ran('fusion') && 'hybrid',
+      ran('dense') && 'semantic',
+      ran('keyword') && 'keyword',
+    ]
+      .filter(Boolean)
+      .join(', then ')} rank.`
+    const n = result.config.rerank_candidates // the backend cuts the fused list to this length
+    if (ran('fusion') && ran('rerank'))
+      cutoff = `Only the top ${n} hybrid candidates are kept and reranked, so “–” under Hybrid or Reranked does not always mean a poor match.`
+    else if (ran('fusion'))
+      cutoff = `The hybrid list keeps only the top ${n} candidates, so “–” under Hybrid does not always mean a poor match.`
+    else if (ran('rerank'))
+      cutoff = `Only the top ${n} semantic candidates are reranked, so “–” under Reranked does not always mean a poor match.`
+    if (status('keyword') === 'skipped')
+      notes.push({ text: 'Keyword search was off for this run, so there is no hybrid list.' })
+    else if (status('fusion') === 'ok' && !result.config.use_rrf)
+      notes.push({ text: 'RRF was off: the hybrid list interleaves semantic and keyword ranks.' })
+    const rerank = view.stage('rerank')
+    if (rerank?.status === 'failed')
+      notes.push({
+        text: `${FAILURE[rerank.reason ?? 'error'] ?? FAILURE.error} Nothing was reranked.`,
+        failed: true,
+      })
+    else if (status('rerank') === 'skipped')
+      notes.push({ text: 'Reranking was off for this run: nothing was reranked.' })
   }
 
   return (
     <div className="space-y-6">
       <PageHeader title="Retrieval playground" />
 
-      <form onSubmit={(e) => void run(e)} className="space-y-4">
+      <form onSubmit={(e) => void run(e)} noValidate className="space-y-4">
         <div>
-          <label htmlFor={`${id}-q`} className="mb-1 block font-medium">
+          <label htmlFor={`${id}-q`} className="mb-1.5 block font-medium">
             Question
           </label>
           <textarea
@@ -163,39 +216,7 @@ export function PlaygroundPage() {
           />
         </div>
 
-        <fieldset className="flex flex-wrap items-end gap-x-4 gap-y-3">
-          <legend className="mb-2 font-medium">Retrieval settings</legend>
-          {NUMBER_FIELDS.map((f) => (
-            <label key={f} className="w-36 text-small text-muted">
-              {NUMBER_LABELS[f]}
-              <input
-                type="number"
-                inputMode="numeric"
-                value={numbers[f]}
-                placeholder={result ? String(result.config[f]) : 'default'}
-                onChange={(e) => setNumbers((prev) => ({ ...prev, [f]: e.target.value }))}
-                className="field data mt-1"
-              />
-            </label>
-          ))}
-          {TOGGLES.map((t) => {
-            const disabled = t === 'use_rrf' && !toggles.use_keyword
-            return (
-              <label key={t} className="flex items-center gap-2 py-2">
-                <input
-                  type="checkbox"
-                  className="accent-text"
-                  checked={toggles[t] && !disabled}
-                  disabled={disabled}
-                  onChange={(e) => setToggles((prev) => ({ ...prev, [t]: e.target.checked }))}
-                />
-                {TOGGLE_LABELS[t]}
-              </label>
-            )
-          })}
-        </fieldset>
-
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           {ready && ready.length > 0 && (
             <DocumentFilter
               ready={ready}
@@ -213,6 +234,86 @@ export function PlaygroundPage() {
             {busy ? 'Running…' : 'Run retrieval'}
           </button>
         </div>
+
+        <details
+          open={advancedOpen}
+          onToggle={(e) => setAdvancedOpen(e.currentTarget.open)}
+          className="group rounded-md border border-divider"
+        >
+          <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 font-medium [&::-webkit-details-marker]:hidden">
+            <ChevronRight
+              aria-hidden="true"
+              className="size-4 text-muted transition-transform group-open:rotate-90 motion-reduce:transition-none"
+            />
+            Advanced settings
+            {modified && (
+              <span className="rounded-sm border border-control px-1.5 text-caption font-normal text-muted">
+                Modified
+              </span>
+            )}
+          </summary>
+          <div className="space-y-4 border-t border-divider px-3 py-3">
+            <fieldset className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3 lg:grid-cols-6">
+              <legend className="sr-only">Candidate counts</legend>
+              {NUMBER_FIELDS.map((f) => {
+                const invalid = fieldError === f
+                return (
+                  <div key={f}>
+                    <label htmlFor={`${id}-${f}`} className="block text-small text-muted">
+                      {NUMBER_LABELS[f]}
+                    </label>
+                    <input
+                      id={`${id}-${f}`}
+                      ref={(el) => {
+                        if (el) fieldRefs.current.set(f, el)
+                        else fieldRefs.current.delete(f)
+                      }}
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      max={NUMBER_MAX[f]}
+                      step={1}
+                      value={numbers[f]}
+                      placeholder={result ? String(result.config[f]) : 'default'}
+                      aria-invalid={invalid || undefined}
+                      aria-describedby={invalid ? `${id}-${f}-error` : undefined}
+                      onChange={(e) => {
+                        setNumbers((prev) => ({ ...prev, [f]: e.target.value }))
+                        if (invalid) setFieldError(null)
+                      }}
+                      className={`field data mt-1 ${invalid ? 'border-danger' : ''}`}
+                    />
+                    {invalid && (
+                      <p id={`${id}-${f}-error`} className="mt-1 text-small text-danger">
+                        Enter a whole number from 1 to {NUMBER_MAX[f]}, or leave it empty for the
+                        default.
+                      </p>
+                    )}
+                  </div>
+                )
+              })}
+            </fieldset>
+            <fieldset className="flex flex-wrap gap-x-6 gap-y-2">
+              <legend className="sr-only">Stages</legend>
+              {TOGGLES.map((t) => {
+                const disabled = t === 'use_rrf' && !toggles.use_keyword
+                return (
+                  <label key={t} className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      className="accent-accent"
+                      checked={toggles[t] && !disabled}
+                      disabled={disabled}
+                      onChange={(e) => setToggles((prev) => ({ ...prev, [t]: e.target.checked }))}
+                    />
+                    {TOGGLE_LABELS[t]}
+                  </label>
+                )
+              })}
+            </fieldset>
+          </div>
+        </details>
+
         <p className="text-small text-muted">
           Each run uses one question from your daily limit. No answer is generated.
         </p>
@@ -229,62 +330,52 @@ export function PlaygroundPage() {
       </p>
 
       {result && view && (
-        // Announced as one line below: a live region around the tables would read them all out.
+        // Announced as one line above: a live region around the table would read it all out.
         <div className="space-y-8">
-          <p>
-            <span className="text-muted">Results for: </span>
-            {asked}
-          </p>
-          <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-4">
-            <StageTable
-              title="Semantic"
-              stage={view.stage('dense')}
-              chunks={result.chunks}
-              keys={view.keys}
-              digits={3}
-            />
-            <StageTable
-              title="Keyword"
-              stage={view.stage('keyword')}
-              chunks={result.chunks}
-              keys={view.keys}
-              digits={3}
-            />
-            <StageTable
-              title="Hybrid (RRF)"
-              stage={view.stage('fusion')}
-              chunks={result.chunks}
-              keys={view.keys}
-              digits={4}
-              movement={(i) =>
-                `dense ${rank(view.dense, i.chunk_id)} · keyword ${rank(view.keyword, i.chunk_id)}`
-              }
-            />
-            <StageTable
-              title="Reranked"
-              stage={view.stage('rerank')}
-              chunks={result.chunks}
-              keys={view.keys}
-              digits={2}
-              movement={(i) => `hybrid ${rank(view.fusion, i.chunk_id)}`}
-            />
-          </div>
+          <section aria-label="Comparison" className="space-y-3">
+            <p>
+              <span className="text-muted">Results for: </span>
+              {asked}
+            </p>
+            {notes.map((n) => (
+              <p key={n.text} role="note" className={n.failed ? 'text-danger' : 'text-muted'}>
+                {n.text}
+              </p>
+            ))}
+            <p className="text-small text-muted">{order}</p>
+            {view.rows.length === 0 ? (
+              <p className="text-muted">No matches.</p>
+            ) : (
+              <ComparisonTable key={runId} rows={view.rows} chunks={result.chunks} />
+            )}
+            <div className="space-y-1 text-small text-muted">
+              {cutoff && <p>{cutoff}</p>}
+              <p>
+                “–”: the stage ran but this chunk is not in its list. Off: the stage did not run.
+                Failed: it did not finish.
+              </p>
+            </div>
+          </section>
 
           <section aria-label="Final context">
-            <h2 className="mb-2 font-medium">Final context</h2>
+            <h2 className="mb-2 text-section">Final context</h2>
             {(view.stage('final')?.items.length ?? 0) === 0 ? (
               <p className="text-muted">No chunks reach the context.</p>
             ) : (
               <ol className="divide-y divide-divider border-y border-divider">
                 {view.stage('final')!.items.map((item) => {
                   const chunk = result.chunks[item.chunk_id]
-                  const inContext = view.budget.has(item.chunk_id)
+                  const inContext =
+                    view.stage('budget')?.items.some((b) => b.chunk_id === item.chunk_id) ?? false
                   const Icon = inContext ? CircleCheck : CircleMinus
                   return (
-                    <li key={item.chunk_id} className="flex items-center gap-3 py-1.5">
+                    <li
+                      key={item.chunk_id}
+                      className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5"
+                    >
                       <span className="data w-6 text-muted">{item.rank}</span>
                       <span className="data w-8">{view.keys.get(item.chunk_id)}</span>
-                      <span className="min-w-0 flex-1 truncate" title={chunk.filename}>
+                      <span className="min-w-0 flex-1 break-words">
                         {chunk.filename} <span className="data text-muted">{location(chunk)}</span>
                       </span>
                       <span className="data text-muted">{chunk.token_count} tokens</span>
@@ -302,7 +393,7 @@ export function PlaygroundPage() {
           </section>
 
           <section aria-label="Timing and abstention">
-            <h2 className="mb-2 font-medium">Timing</h2>
+            <h2 className="mb-2 text-section">Timing</h2>
             <dl className="flex flex-wrap gap-x-6 gap-y-2">
               {(
                 [

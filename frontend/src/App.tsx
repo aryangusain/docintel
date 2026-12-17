@@ -39,7 +39,6 @@ const NAV = [
 
 function ProtectedLayout({ user }: { user: AuthUser }) {
   const chat = useMatch('/chat') !== null
-  const wide = useMatch('/playground') !== null // four result columns from xl
   return (
     <div className="relative flex h-dvh flex-col md:flex-row">
       <a
@@ -95,7 +94,7 @@ function ProtectedLayout({ user }: { user: AuthUser }) {
             : 'relative min-h-0 min-w-0 flex-1 outline-none overflow-y-auto px-4 py-6 sm:px-8 md:py-8'
         }
       >
-        <div className={chat ? 'h-full' : wide ? 'mx-auto max-w-[100rem]' : 'mx-auto max-w-5xl'}>
+        <div className={chat ? 'h-full' : 'mx-auto max-w-5xl'}>
           <ChatProvider>
             <Outlet />
           </ChatProvider>

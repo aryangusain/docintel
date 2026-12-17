@@ -113,8 +113,9 @@ text alternative.
 ## Spacing and layout
 
 - 4px base. Steps 4, 8, 12, 16, 24, 32, 48, 72 (Tailwind 1, 2, 3, 4, 6, 8, 12, 18).
-- App pages: 16px inner padding on mobile, 32px from `sm`. Content max width 64rem (Playground
-  wider). Landing: max width 72rem; sections have 72px vertical padding on desktop, 48px on mobile.
+- App pages: 16px inner padding on mobile, 32px from `sm`. Content max width 64rem on every app
+  page, Playground included. Landing: max width 72rem; sections have 72px vertical padding on
+  desktop, 48px on mobile.
 - Dense tool UI: tables over card grids, left-aligned text, no cards inside cards.
 - Landing backgrounds: the hero, "Built to be checked" and "Good to know" are on `bg`. "How it
   works" is the only band: `surface`, full width, with a 1px `divider` line at its top and bottom.
