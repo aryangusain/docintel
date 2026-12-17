@@ -1,10 +1,10 @@
 import {
-  ChartColumn,
-  FlaskConical,
+  FileText,
   MessageSquare,
-  Quote,
+  MessageSquareText,
   ShieldCheck,
   TextSearch,
+  Timer,
   Upload,
   type LucideIcon,
 } from 'lucide-react'
@@ -15,6 +15,7 @@ import { ExampleAnswer } from '../components/ExampleAnswer'
 import { Wordmark } from '../components/Wordmark'
 import { MAX_FILE_MB, MAX_PDF_PAGES } from '../documents/DocumentsPage'
 import { githubUrl } from '../lib/env'
+import { RankingExample, RefusalExample } from './Previews'
 
 const STEPS: [LucideIcon, string, string][] = [
   [
@@ -34,27 +35,36 @@ const STEPS: [LucideIcon, string, string][] = [
   ],
 ]
 
-// Only what exists today. No evaluation numbers: the results are not official yet.
-const FEATURES: [LucideIcon, string, string][] = [
+// Only metrics the Evaluation page shows, and no results: those come from saved runs.
+const MEASURES: [LucideIcon, string, string[]][] = [
   [
-    Quote,
-    'Citations you can check',
-    'Citations are built from the retrieved passages, not written by the model, and each one opens its source. If nothing relevant is found, the model is told to say so instead of guessing.',
+    TextSearch,
+    'Retrieval',
+    [
+      'Recall@1, @3 and @5',
+      'Precision@1, @3 and @5',
+      'MRR',
+      'For each pipeline stage added, from semantic search alone to the full pipeline, and by question category.',
+    ],
   ],
   [
-    FlaskConical,
-    'Retrieval playground',
-    'Run a question through semantic, keyword, hybrid and reranked search and see how each stage ranks the passages, without generating an answer.',
+    MessageSquareText,
+    'Answers',
+    [
+      'Correct, partial and incorrect answers',
+      'Correct, wrong and missed refusals',
+      'Faithfulness: claims supported by the cited passages',
+      'Citation accuracy',
+    ],
   ],
   [
-    ChartColumn,
-    'Evaluation dashboard',
-    'Saved evaluation runs on a fixed question set: retrieval ablations, refusals, answer quality and latency, with the limits of each run stated.',
-  ],
-  [
-    ShieldCheck,
-    'Security',
-    'Each account sees only its own documents, filtered in the database query. Text inside your files is treated as data, never as instructions.',
+    Timer,
+    'Latency',
+    [
+      'P50 and P95 for each stage, from embedding to the full answer',
+      'End to end, excluding auth, quota and network',
+      'Indexing throughput: documents, pages and chunks per second',
+    ],
   ],
 ]
 
@@ -89,21 +99,21 @@ function Actions({ where }: { where: 'header' | 'hero' }) {
 const INNER = 'mx-auto max-w-6xl px-4 sm:px-8'
 
 /**
- * A landing section. The background (if any) runs edge to edge; the content stays in the page
- * column. Split: from lg, the heading takes the left third and the content the rest.
+ * A landing section: heading, optional one-line intro, content. The background (if any) runs
+ * edge to edge; the content stays in the page column.
  */
 function Band({
   id,
   title,
+  intro,
   className = '',
-  split = false,
   divided = false,
   children,
 }: {
   id: string
   title: string
+  intro?: string
   className?: string
-  split?: boolean
   /** A divider above the section, inside the content width */
   divided?: boolean
   children: ReactNode
@@ -111,25 +121,41 @@ function Band({
   return (
     <section aria-labelledby={`${id}-heading`} className={className}>
       <div className={INNER}>
-        <div
-          className={`py-12 lg:py-18 ${divided ? 'border-t border-divider' : ''} ${
-            split ? 'lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] lg:gap-12' : ''
-          }`}
-        >
+        <div className={`py-12 lg:py-18 ${divided ? 'border-t border-divider' : ''}`}>
           <h2 id={`${id}-heading`} className="text-heading">
             {title}
           </h2>
-          <div className={split ? 'mt-8 lg:mt-0' : 'mt-8'}>{children}</div>
+          {intro && <p className="mt-3 max-w-[60ch] text-reading text-muted">{intro}</p>}
+          <div className="mt-8">{children}</div>
         </div>
       </div>
     </section>
   )
 }
 
-function IconItem({ Icon, title, text }: { Icon: LucideIcon; title: string; text: string }) {
+function Step({
+  n,
+  Icon,
+  title,
+  text,
+}: {
+  n: number
+  Icon: LucideIcon
+  title: string
+  text: string
+}) {
   return (
     <>
-      <Icon aria-hidden="true" className="size-5 text-accent" />
+      <div className="flex items-center gap-3">
+        {/* The list is ordered; the visible number repeats that for sighted readers only. */}
+        <span
+          aria-hidden="true"
+          className="data flex size-7 items-center justify-center rounded-md border border-control text-small"
+        >
+          {n}
+        </span>
+        <Icon aria-hidden="true" className="size-5 text-accent" />
+      </div>
       <h3 className="mt-3 text-reading font-semibold">{title}</h3>
       <p className="mt-1 max-w-[52ch] text-reading text-muted">{text}</p>
     </>
@@ -171,37 +197,106 @@ export function LandingPage() {
 
         <Band id="how" title="How it works" className="border-y border-divider bg-surface">
           <ol className="grid gap-10 sm:grid-cols-3">
-            {STEPS.map(([Icon, title, text]) => (
+            {STEPS.map(([Icon, title, text], i) => (
               <li key={title}>
-                <IconItem Icon={Icon} title={title} text={text} />
+                <Step n={i + 1} Icon={Icon} title={title} text={text} />
               </li>
             ))}
           </ol>
         </Band>
 
-        <Band id="features" title="Built to be checked" split>
-          <ul className="grid gap-x-12 gap-y-10 md:grid-cols-2">
-            {FEATURES.map(([Icon, title, text]) => (
-              <li key={title}>
-                <IconItem Icon={Icon} title={title} text={text} />
-              </li>
-            ))}
-          </ul>
+        <section aria-labelledby="refusal-heading">
+          <div
+            className={`${INNER} grid items-center gap-8 py-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,36rem)] lg:gap-16 lg:py-18`}
+          >
+            <div>
+              <h2 id="refusal-heading" className="text-heading">
+                When the answer isn&apos;t there
+              </h2>
+              <p className="mt-3 max-w-[48ch] text-reading text-muted">
+                DocIntel is designed to say so instead of guessing.
+              </p>
+            </div>
+            <RefusalExample />
+          </div>
+        </section>
+
+        <Band
+          id="ranking"
+          title="See how each stage ranks passages"
+          intro="The Playground runs one question through semantic, keyword, hybrid and reranked search, without generating an answer."
+          className="border-y border-divider bg-surface"
+        >
+          <RankingExample />
         </Band>
 
-        <Band id="know" title="Good to know" split divided>
-          <div className="max-w-2xl space-y-4 text-reading">
-            <ul className="list-disc space-y-2 pl-6 marker:text-muted">
-              <li>PDF, DOCX and TXT files up to {MAX_FILE_MB} MB.</li>
-              <li>PDFs up to {MAX_PDF_PAGES} pages.</li>
-              <li>No scanned documents: the text must be selectable.</li>
-            </ul>
-            <p className="text-muted">
-              Passages relevant to your question are sent to Google&apos;s Gemini API to write the
-              answer, so do not upload confidential files.
-            </p>
+        <Band
+          id="measures"
+          title="What the evaluation measures"
+          intro="Saved runs on a fixed question set. Runs made outside the official environment are labelled “Local, not official”."
+        >
+          <div className="grid gap-10 md:grid-cols-3">
+            {MEASURES.map(([Icon, title, items]) => (
+              <div key={title}>
+                <h3 className="flex items-center gap-2 text-reading font-semibold">
+                  <Icon aria-hidden="true" className="size-5 text-accent" />
+                  {title}
+                </h3>
+                <ul className="mt-3 space-y-2 text-reading text-muted">
+                  {items.map((item) => (
+                    <li key={item}>{item}</li>
+                  ))}
+                </ul>
+              </div>
+            ))}
           </div>
         </Band>
+
+        <Band id="know" title="Good to know" divided>
+          <div className="grid gap-10 md:grid-cols-2">
+            <div>
+              <h3 className="flex items-center gap-2 text-reading font-semibold">
+                <ShieldCheck aria-hidden="true" className="size-5 text-accent" />
+                Privacy
+              </h3>
+              <ul className="mt-3 space-y-2 text-reading text-muted">
+                <li>Each account sees only its own documents, filtered in the database query.</li>
+                <li>Text inside your files is treated as data, not as instructions.</li>
+                <li>
+                  Passages relevant to your question are sent to Google&apos;s Gemini API to write
+                  the answer, so do not upload confidential files.
+                </li>
+              </ul>
+            </div>
+            <div>
+              <h3 className="flex items-center gap-2 text-reading font-semibold">
+                <FileText aria-hidden="true" className="size-5 text-accent" />
+                Files
+              </h3>
+              <ul className="mt-3 space-y-2 text-reading text-muted">
+                <li>PDF, DOCX and TXT files up to {MAX_FILE_MB} MB.</li>
+                <li>PDFs up to {MAX_PDF_PAGES} pages.</li>
+                <li>No scanned documents: the text must be selectable.</li>
+              </ul>
+            </div>
+          </div>
+        </Band>
+
+        <section aria-labelledby="start-heading">
+          <div className={INNER}>
+            <div className="flex flex-col items-center border-t border-divider py-12 text-center lg:py-18">
+              <h2 id="start-heading" className="text-heading">
+                Try it on your own files
+              </h2>
+              <p className="mt-3 max-w-[48ch] text-reading text-muted">
+                Upload a document, ask a question and open every source.
+              </p>
+              <div className="mt-8">
+                <Actions where="header" />
+              </div>
+            </div>
+          </div>
+        </section>
       </main>
 
       <footer>

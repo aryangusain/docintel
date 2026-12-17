@@ -43,7 +43,7 @@ const SORT = [3, 2, 0, 1]
  * Every chunk any stage names, ordered by reranked rank, then hybrid, semantic and keyword rank
  * (each from the API, never from a position), then chunk id: the same order on every render.
  */
-export function compareRows(result: PlaygroundResult): Row[] {
+export function compareRows(result: Pick<PlaygroundResult, 'stages'>): Row[] {
   const stage = (name: StageName) => result.stages.find((s) => s.stage === name)
   const ids = new Set<string>()
   for (const s of result.stages) for (const item of s.items) ids.add(item.chunk_id)

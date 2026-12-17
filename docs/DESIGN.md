@@ -70,7 +70,7 @@ The single source for DocIntel's visual style. Tokens are implemented once in
 | Token | Value | Use | Contrast on bg / surface / raised |
 |---|---|---|---|
 | bg | #08090a | Page canvas. Near-black, not pure black. | – |
-| surface | #0f1011 | Sidebar, panels, table heads, the landing "How it works" band. | – |
+| surface | #0f1011 | Sidebar, panels, table heads, the two landing bands, example frames. | – |
 | raised | #18191a | Hover, selected nav item, question bubble. | – |
 | text | #f7f8f8 | Body text and headings. | 18.7 / 17.9 / 16.6 |
 | muted | #9c9da1 | Secondary text, labels, metadata. | 7.4 / 7.0 / 6.5 |
@@ -117,11 +117,19 @@ text alternative.
   page, Playground included. Landing: max width 72rem; sections have 72px vertical padding on
   desktop, 48px on mobile.
 - Dense tool UI: tables over card grids, left-aligned text, no cards inside cards.
-- Landing backgrounds: the hero, "Built to be checked" and "Good to know" are on `bg`. "How it
-  works" is the only band: `surface`, full width, with a 1px `divider` line at its top and bottom.
-  "Good to know" has a 1px `divider` above it, inside the content width. Each section change uses
-  either a band or a divider, never both. From lg, "Built to be checked" and "Good to know" put the
-  heading in the left third and the content on the right.
+- Landing order and backgrounds: hero (`bg`); "How it works" (band); "When the answer isn't
+  there" (`bg`, text left and the refusal example right from lg); "See how each stage ranks
+  passages" (band, the example table full width); "What the evaluation measures" (`bg`, three
+  columns); "Good to know" (`bg`, privacy and files in two columns, `divider` above); the final
+  call to action (`bg`, centred, `divider` above). A band is `surface`, full width, with a 1px
+  `divider` line at its top and bottom; there are exactly two, never adjacent. Each section change
+  uses either a band or a divider, never both. Each section has its own layout, so the page never
+  repeats heading + icon + text.
+- Landing previews show the product with its own components on example data (the citation
+  answer, the refusal, the Playground `ComparisonTable`), never screenshots or stock images. All
+  share `components/ExampleFrame`: an "Example" caption with an optional hint, then a `surface`
+  panel with a 1px `divider` border and `lg` radius. No glows or gradients. They fetch nothing and
+  work signed out; any control in them really works.
 - Breakpoints: Tailwind defaults. The sidebar appears from `md` (768px); the chat source panel
   docks from 1024px.
 - Chat: the conversation and the question box share one reading column of about 70ch. The
