@@ -574,12 +574,16 @@ function Limits({ retrieval, answer }: { retrieval: Run | null; answer: Run | nu
   )
 }
 
+/**
+ * One headline number. Its label, value and note rows join the parent grid's rows (subgrid), so
+ * labels and numbers line up across a row even when a note in it wraps.
+ */
 function Stat({ name, value, note }: { name: string; value: ReactNode; note?: ReactNode }) {
   return (
-    <div className="min-w-0">
+    <div className="row-span-3 grid min-w-0 grid-rows-subgrid gap-y-0">
       <dt className="text-small text-muted">{name}</dt>
       <dd className="data text-section">{value}</dd>
-      {note && <dd className="text-caption text-muted">{note}</dd>}
+      <dd className="pb-4 text-caption text-muted">{note}</dd>
     </div>
   )
 }
@@ -614,17 +618,22 @@ function ResultGroup({
       aria-labelledby={id}
       className="min-w-0 rounded-lg border border-divider bg-surface p-4"
     >
-      <div className="mb-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h2 id={id} className="text-section">
-          {title}
-        </h2>
-        {run && (
-          <p className="flex flex-wrap gap-x-2 text-small text-muted">
+      {/* Line 1: title and environment, never wrapping apart. Line 2: date and commit. */}
+      <div className="mb-3 space-y-0.5">
+        <div className="flex items-center gap-3 whitespace-nowrap">
+          <h2 id={id} className="text-section">
+            {title}
+          </h2>
+          {run && (
             <span
-              className={`rounded-sm border px-1.5 ${run.environment === 'local' ? 'border-control text-text' : 'border-divider'}`}
+              className={`rounded-sm border px-1.5 text-small ${run.environment === 'local' ? 'border-control text-text' : 'border-divider text-muted'}`}
             >
               {environment(run)}
             </span>
+          )}
+        </div>
+        {run && (
+          <p className="flex flex-wrap gap-x-2 text-small text-muted">
             <span className="data">{fmtDate(run.created_at)}</span>
             <span className="data">
               {short(run.git_sha, 7)}
@@ -646,22 +655,25 @@ function ResultGroup({
   )
 }
 
+const HEADLINE_RETRIEVAL = METRICS.filter(([key]) => key.startsWith('recall_') || key === 'mrr')
+
 function RetrievalHeadline({ run }: { run: Run }) {
   const name = defaultAblation(run)
-  const k = defaultK(run)
-  const overall = (key: string | null) =>
-    name === null || key === null ? undefined : at(run.metrics, name, 'overall', key)
-  const note =
-    name === null ? 'default ablation not recorded' : `${label(name)}, n ${count(overall('n'))}`
+  const overall = (key: string) =>
+    name === null ? undefined : at(run.metrics, name, 'overall', key)
   return (
-    <dl className="grid grid-cols-2 gap-4">
-      <Stat
-        name={`Recall@${k ?? MISSING} at defaults`}
-        value={fmt(overall(k === null ? null : `recall_at_${k}`))}
-        note={note}
-      />
-      <Stat name="MRR at defaults" value={fmt(overall('mrr'))} note={note} />
-    </dl>
+    <>
+      <dl className="grid grid-cols-2 gap-x-4">
+        {HEADLINE_RETRIEVAL.map(([key, title]) => (
+          <Stat key={key} name={title} value={fmt(overall(key))} />
+        ))}
+      </dl>
+      <p className="text-small text-muted">
+        {name === null
+          ? `Default settings: ${MISSING} (the run does not record them)`
+          : `Default settings (${label(name)}), ${count(overall('n'))} questions`}
+      </p>
+    </>
   )
 }
 
@@ -671,7 +683,7 @@ function AnswerHeadline({ run }: { run: Run }) {
   const unanswerable = at(m, 'counts', 'unanswerable')
   return (
     <>
-      <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+      <dl className="grid grid-cols-2 gap-x-4 sm:grid-cols-3">
         <Stat
           name="Correct answers"
           value={ratio(at(m, 'correctness', 'levels', 'correct'), answerable)}
@@ -869,7 +881,7 @@ export function EvaluationPage() {
               </span>
             </p>
           )}
-          <div className="grid gap-4 lg:grid-cols-[2fr_5fr]">
+          <div className="grid gap-4 lg:grid-cols-2">
             <ResultGroup
               title="Retrieval"
               kind="retrieval"
@@ -894,7 +906,9 @@ export function EvaluationPage() {
             <div
               role="tablist"
               aria-label="Evaluation details"
-              className="flex gap-1 overflow-x-auto border-b border-divider"
+              // Wraps instead of scrolling: no scroll box to clip focus rings or overflow by the
+              // underline. The divider is an inset shadow, so the underline needs no negative margin.
+              className="flex flex-wrap gap-x-1 shadow-[inset_0_-1px_0_var(--color-divider)]"
             >
               {TABS.map(([t, title], i) => (
                 <button
@@ -910,7 +924,7 @@ export function EvaluationPage() {
                   tabIndex={tab === t ? 0 : -1}
                   onClick={() => setTab(t)}
                   onKeyDown={onTabKey}
-                  className={`-mb-px shrink-0 rounded-t-md border-b-2 px-3 py-2 whitespace-nowrap ${
+                  className={`shrink-0 rounded-t-md border-b-2 px-3 py-2 whitespace-nowrap ${
                     tab === t
                       ? 'border-accent font-medium text-text'
                       : 'border-transparent text-muted hover:text-text'

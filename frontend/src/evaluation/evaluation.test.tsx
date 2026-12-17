@@ -364,12 +364,17 @@ describe('evaluation dashboard', () => {
     it('shows every headline number from the saved runs, counts as counts', async () => {
       renderPage()
       const retrieval = await group('Retrieval')
-      await waitFor(() => expect(retrieval).toHaveTextContent('Recall@5 at defaults'))
-      // +dedup is row(0.413): recall_at_5 0.613, mrr 0.463, n 31.
-      expect(stat(retrieval, 'Recall@5 at defaults')).toHaveTextContent(
-        'Recall@5 at defaults0.613+ Dedup, n 31',
-      )
-      expect(stat(retrieval, 'MRR at defaults')).toHaveTextContent('MRR at defaults0.463')
+      await waitFor(() => expect(retrieval).toHaveTextContent('Recall@5'))
+      // +dedup is row(0.413): recall@1 0.413, @3 0.513, @5 0.613, mrr 0.463, n 31.
+      expect(
+        within(retrieval)
+          .getAllByRole('term')
+          .map((dt) => dt.parentElement!.textContent),
+      ).toEqual(['Recall@10.413', 'Recall@30.513', 'Recall@50.613', 'MRR0.463'])
+      // One line for the whole box, not a note under every number.
+      expect(within(retrieval).getAllByText(/Default settings/)).toHaveLength(1)
+      expect(retrieval).toHaveTextContent('Default settings (+ Dedup), 31 questions')
+      expect(retrieval).not.toHaveTextContent('n 31')
       const answers = await group('Answers')
       await waitFor(() => expect(answers).toHaveTextContent('Correct answers'))
       expect(stat(answers, 'Correct answers')).toHaveTextContent('21 / 39')
@@ -397,10 +402,9 @@ describe('evaluation dashboard', () => {
       renderPage()
       const retrieval = await group('Retrieval')
       // dense is row(0.111): recall_at_3 0.211, mrr 0.161.
-      await waitFor(() =>
-        expect(stat(retrieval, 'Recall@3 at defaults')).toHaveTextContent('0.211Dense, n 31'),
-      )
-      expect(stat(retrieval, 'MRR at defaults')).toHaveTextContent('0.161')
+      await waitFor(() => expect(stat(retrieval, 'Recall@3')).toHaveTextContent('Recall@30.211'))
+      expect(stat(retrieval, 'MRR')).toHaveTextContent('0.161')
+      expect(retrieval).toHaveTextContent('Default settings (Dense), 31 questions')
       expect(await rowOf('Ablations', /^Dense/)).toHaveTextContent('Dense (defaults)')
       expect(await rowOf('Ablations', /^\+ Dedup/)).not.toHaveTextContent('defaults')
       expect(screen.getByRole('button', { name: 'Recall@3' })).toBeInTheDocument()
@@ -410,9 +414,13 @@ describe('evaluation dashboard', () => {
       runs.r1 = retrievalRun('r1', { config: {} })
       renderPage()
       const retrieval = await group('Retrieval')
-      await waitFor(() => expect(retrieval).toHaveTextContent('default ablation not recorded'))
-      expect(stat(retrieval, 'Recall@missing at defaults')).toHaveTextContent('missing')
-      expect(stat(retrieval, 'MRR at defaults')).toHaveTextContent('missing')
+      await waitFor(() =>
+        expect(retrieval).toHaveTextContent(
+          'Default settings: missing (the run does not record them)',
+        ),
+      )
+      for (const name of ['Recall@1', 'Recall@3', 'Recall@5', 'MRR'])
+        expect(stat(retrieval, name)).toHaveTextContent(`${name}missing`)
       expect(await rowOf('Ablations', /^\+ Dedup/)).not.toHaveTextContent('defaults')
     })
 
@@ -435,10 +443,39 @@ describe('evaluation dashboard', () => {
       runs.r1 = retrievalRun('r1', { environment: 'staging' })
       renderPage()
       const retrieval = await group('Retrieval')
-      await waitFor(() => expect(retrieval).toHaveTextContent('Recall@5 at defaults'))
+      await waitFor(() => expect(retrieval).toHaveTextContent('Recall@5'))
       expect(retrieval).not.toHaveTextContent('Local')
       expect(retrieval).not.toHaveTextContent('EC2')
       expect(await group('Answers')).toHaveTextContent('EC2')
+    })
+
+    it('puts title and label on one unbreakable line, date and commit on the next', async () => {
+      renderPage()
+      for (const [name, label, date, commit] of [
+        ['Retrieval', 'Local, not official', '2026-12-15 10:20 UTC', 'abcdef1'],
+        ['Answers', 'EC2', '2026-12-16 08:00 UTC', 'fedcba9'],
+      ]) {
+        const region = await group(name)
+        await waitFor(() => expect(region).toHaveTextContent(label))
+        const line1 = within(region).getByRole('heading', { name }).parentElement!
+        expect(line1).toHaveTextContent(`${name}${label}`)
+        expect(line1).toHaveClass('whitespace-nowrap')
+        const line2 = line1.nextElementSibling!
+        expect(line2).toHaveTextContent(date)
+        expect(line2).toHaveTextContent(commit)
+        expect(line2).not.toHaveTextContent(label)
+      }
+    })
+
+    it('lines up each stat on the shared grid rows, note row present even when empty', async () => {
+      renderPage()
+      const answers = await group('Answers')
+      await waitFor(() => expect(answers).toHaveTextContent('Correct refusals'))
+      for (const dt of within(answers).getAllByRole('term')) {
+        const box = dt.parentElement!
+        expect(box).toHaveClass('row-span-3', 'grid-rows-subgrid')
+        expect(box.children).toHaveLength(3) // label, value, note: three rows in every stat
+      }
     })
 
     it('swaps the labels when the answer run is the local one', async () => {
@@ -569,9 +606,7 @@ describe('evaluation dashboard', () => {
       expect(answers).toHaveTextContent('No answer runs saved yet.')
       expect(answers.textContent).not.toMatch(/\d/)
       expect(await table('Ablations')).toBeInTheDocument()
-      expect(screen.getByRole('region', { name: 'Retrieval' })).toHaveTextContent(
-        'Recall@5 at defaults0.613',
-      )
+      expect(screen.getByRole('region', { name: 'Retrieval' })).toHaveTextContent('Recall@50.613')
       await openTab('Answers')
       expect(screen.getByRole('tabpanel')).toHaveTextContent('No answer runs saved yet.')
       await openTab('Latency')
