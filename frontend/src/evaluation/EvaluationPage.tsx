@@ -127,10 +127,18 @@ function scored(metric: unknown): string {
   return n === null ? `answers scored: ${MISSING}` : `${n} ${n === 1 ? 'answer' : 'answers'} scored`
 }
 
-/** The run says the judge and the answering model are the same; absent fields say nothing. */
-function sameJudge(run: Run): boolean {
+const JUDGE_UNRECORDED =
+  'This run does not record its judge model. The evaluation script uses the answering model as its judge.'
+
+/**
+ * What the run says about its judge, never nothing. Runs save no judge model today (only
+ * llm_model and config.gemini_model); run_eval.py judges with the same GeminiLLM that answers.
+ */
+function judgeNote(run: Run): string {
   const judge = text(at(run.config, 'judge_model'))
-  return judge !== null && judge === run.llm_model
+  if (judge === null) return JUDGE_UNRECORDED
+  if (judge === run.llm_model) return JUDGE_NOTE
+  return `Judged by ${judge}; the answers were written by ${run.llm_model ?? MISSING}.`
 }
 
 function ablations(metrics: Record<string, unknown>): string[] {
@@ -466,7 +474,7 @@ function AnswerSection({ run }: { run: Run }) {
           </tr>
         </tbody>
       </Table>
-      {sameJudge(run) && <p className="text-small text-muted">{JUDGE_NOTE}</p>}
+      <p className="text-small text-muted">{judgeNote(run)}</p>
       {missingReasons.length > 0 && (
         <p className="text-small text-muted">
           Missing verdicts:{' '}
@@ -559,10 +567,11 @@ function Limits({ retrieval, answer }: { retrieval: Run | null; answer: Run | nu
           , so differences of a few points are noise.
         </li>
         <li>Precision@K has a low ceiling, because most questions have few relevant chunks.</li>
-        {answer && sameJudge(answer) && (
+        {answer && (
           <li>
-            The judge is the same Gemini model as the answering model ({answer.llm_model}), so it
-            can share its blind spots.
+            {judgeNote(answer) === JUDGE_NOTE
+              ? `The judge is the same Gemini model as the answering model (${answer.llm_model}), so it can share its blind spots.`
+              : judgeNote(answer)}
           </li>
         )}
         <li>
@@ -588,12 +597,29 @@ function Stat({ name, value, note }: { name: string; value: ReactNode; note?: Re
   )
 }
 
-function Unavailable({ kind, saved }: { kind: RunKind; saved: boolean }) {
-  return (
-    <p className="text-muted">
-      {saved ? 'Loading…' : `No ${kind === 'retrieval' ? 'retrieval' : 'answer'} runs saved yet.`}
-    </p>
-  )
+function Unavailable({ kind, saved, failed }: { kind: RunKind; saved: boolean; failed: boolean }) {
+  const none = `No ${kind === 'retrieval' ? 'retrieval' : 'answer'} runs saved yet.`
+  return <p className="text-muted">{!saved ? none : failed ? 'Not loaded.' : 'Loading…'}</p>
+}
+
+/**
+ * The picked run, loaded on its own: one kind failing or loading never affects the other. State is
+ * keyed by run id, so a previous run (or its error) is never shown under a new pick.
+ */
+function useRun(id: string | null): { run: Run | null; error: string | null } {
+  const [state, setState] = useState<{ id: string; run: Run | null; error: string | null }>()
+  useEffect(() => {
+    if (!id) return
+    const controller = new AbortController()
+    getRun(id, controller.signal).then(
+      (run) => setState({ id, run, error: null }),
+      (err: unknown) => {
+        if (!controller.signal.aborted) setState({ id, run: null, error: errorText(err) })
+      },
+    )
+    return () => controller.abort()
+  }, [id])
+  return state && state.id === id ? state : { run: null, error: null }
 }
 
 /** One run's headline numbers, with the run's own environment, date and commit. */
@@ -644,13 +670,7 @@ function ResultGroup({
           </p>
         )}
       </div>
-      {run ? (
-        children
-      ) : failed && saved ? (
-        <p className="text-muted">Not loaded.</p>
-      ) : (
-        <Unavailable kind={kind} saved={saved} />
-      )}
+      {run ? children : <Unavailable kind={kind} saved={saved} failed={failed} />}
     </section>
   )
 }
@@ -713,7 +733,7 @@ function AnswerHeadline({ run }: { run: Run }) {
           note={text(at(m, 'latency', 'end_to_end_label')) ?? MISSING}
         />
       </dl>
-      {sameJudge(run) && <p className="mt-3 text-caption text-muted">{JUDGE_NOTE}</p>}
+      <p className="mt-3 text-caption text-muted">{judgeNote(run)}</p>
     </>
   )
 }
@@ -767,7 +787,6 @@ export function EvaluationPage() {
     retrieval: null,
     answer: null,
   })
-  const [runs, setRuns] = useState<Record<RunKind, Run | null>>({ retrieval: null, answer: null })
   const [tab, setTab] = useState<Tab>('retrieval')
   const [metric, setMetric] = useState<CategoryMetric>('recall')
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([])
@@ -809,39 +828,25 @@ export function EvaluationPage() {
     return () => controller.abort()
   }, [])
 
-  useEffect(() => {
-    const controller = new AbortController()
-    for (const kind of ['retrieval', 'answer'] as const) {
-      const id = picked[kind]
-      if (!id) continue
-      getRun(id, controller.signal).then(
-        (run) => setRuns((prev) => ({ ...prev, [kind]: run })),
-        (err: unknown) => {
-          if (!controller.signal.aborted) setError(errorText(err))
-        },
-      )
-    }
-    return () => controller.abort()
-  }, [picked])
+  const { run: retrieval, error: retrievalError } = useRun(picked.retrieval)
+  const { run: answer, error: answerError } = useRun(picked.answer)
+  const runErrors = [...new Set([retrievalError, answerError].filter((e) => e !== null))]
 
   function pick(kind: RunKind, id: string) {
-    setError(null) // an earlier failed load must not stay on screen next to the new run
     setPicked((p) => ({ ...p, [kind]: id }))
   }
 
-  const retrieval = runs.retrieval?.id === picked.retrieval ? runs.retrieval : null
-  const answer = runs.answer?.id === picked.answer ? runs.answer : null
   const empty = lists && lists.retrieval.length === 0 && lists.answer.length === 0
   const mismatch = retrieval && answer && retrieval.dataset_version !== answer.dataset_version
 
   return (
     <div className="space-y-6">
       <PageHeader title="Evaluation" />
-      {error && (
-        <p role="alert" className="text-danger">
-          {error}
+      {[...(error ? [error] : []), ...runErrors].map((message) => (
+        <p key={message} role="alert" className="text-danger">
+          {message}
         </p>
-      )}
+      ))}
       {!lists && !error && (
         <p role="status" className="text-muted">
           Loading…
@@ -887,7 +892,7 @@ export function EvaluationPage() {
               kind="retrieval"
               run={retrieval}
               saved={lists.retrieval.length > 0}
-              failed={error !== null}
+              failed={retrievalError !== null}
             >
               {retrieval && <RetrievalHeadline run={retrieval} />}
             </ResultGroup>
@@ -896,7 +901,7 @@ export function EvaluationPage() {
               kind="answer"
               run={answer}
               saved={lists.answer.length > 0}
-              failed={error !== null}
+              failed={answerError !== null}
             >
               {answer && <AnswerHeadline run={answer} />}
             </ResultGroup>
@@ -946,19 +951,31 @@ export function EvaluationPage() {
                 (retrieval ? (
                   <RetrievalSection run={retrieval} metric={metric} onMetric={setMetric} />
                 ) : (
-                  <Unavailable kind="retrieval" saved={lists.retrieval.length > 0} />
+                  <Unavailable
+                    kind="retrieval"
+                    saved={lists.retrieval.length > 0}
+                    failed={retrievalError !== null}
+                  />
                 ))}
               {tab === 'answers' &&
                 (answer ? (
                   <AnswerSection run={answer} />
                 ) : (
-                  <Unavailable kind="answer" saved={lists.answer.length > 0} />
+                  <Unavailable
+                    kind="answer"
+                    saved={lists.answer.length > 0}
+                    failed={answerError !== null}
+                  />
                 ))}
               {tab === 'latency' &&
                 (answer ? (
                   <LatencySection run={answer} />
                 ) : (
-                  <Unavailable kind="answer" saved={lists.answer.length > 0} />
+                  <Unavailable
+                    kind="answer"
+                    saved={lists.answer.length > 0}
+                    failed={answerError !== null}
+                  />
                 ))}
               {tab === 'method' && (
                 <>

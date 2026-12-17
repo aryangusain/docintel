@@ -541,24 +541,50 @@ describe('evaluation dashboard', () => {
       expect(answers).not.toHaveTextContent('0.500')
     })
 
-    it('shows the same-model note only when the run says the judge is the answering model', async () => {
-      runs.a1 = answerRun('a1', { config: { ...answerRun().config, judge_model: undefined } })
-      renderPage()
+    // Where the judge note must appear: the Answers headline, the Answers tab and Limits.
+    async function judgeTexts() {
       const answers = await group('Answers')
       await waitFor(() => expect(answers).toHaveTextContent('Correct answers'))
-      expect(screen.queryByText(/same model wrote and judged/)).not.toBeInTheDocument()
+      const headline = answers.textContent
       await openTab('Answers')
-      expect(screen.queryByText(/same model wrote and judged/)).not.toBeInTheDocument()
+      const tab = screen.getByRole('tabpanel').textContent
       await openTab('Method and limits')
-      expect(screen.getByRole('region', { name: 'Limits' })).not.toHaveTextContent(/judge/)
+      const limits = screen.getByRole('region', { name: 'Limits' }).textContent
+      return [headline, tab, limits]
+    }
+
+    it('says the same model wrote and judged when the run records that', async () => {
+      const [headline, tab, limits] = await (async () => {
+        renderPage()
+        return judgeTexts()
+      })()
+      expect(headline).toContain('The same model wrote and judged these answers')
+      expect(tab).toContain('The same model wrote and judged these answers')
+      expect(limits).toContain('same Gemini model as the answering model (answer-model-x)')
     })
 
-    it('hides the note when the run names a different judge model', async () => {
-      runs.a1 = answerRun('a1', { config: { ...answerRun().config, judge_model: 'other-model' } })
+    it('names a different judge model when the run records one', async () => {
+      runs.a1 = answerRun('a1', { config: { ...answerRun().config, judge_model: 'judge-model-y' } })
       renderPage()
-      const answers = await group('Answers')
-      await waitFor(() => expect(answers).toHaveTextContent('Correct answers'))
-      expect(screen.queryByText(/same model wrote and judged/)).not.toBeInTheDocument()
+      const texts = await judgeTexts()
+      for (const t of texts) {
+        expect(t).toContain('Judged by judge-model-y; the answers were written by answer-model-x.')
+        expect(t).not.toContain('same model')
+      }
+    })
+
+    it('says so when the run does not record its judge model', async () => {
+      const config = { ...answerRun().config } as Record<string, unknown>
+      delete config.judge_model // what run_eval.py saves today
+      runs.a1 = answerRun('a1', { config })
+      renderPage()
+      const texts = await judgeTexts()
+      for (const t of texts) {
+        expect(t).toContain(
+          'This run does not record its judge model. The evaluation script uses the answering model as its judge.',
+        )
+        expect(t).not.toContain('same model wrote')
+      }
     })
   })
 
@@ -622,6 +648,96 @@ describe('evaluation dashboard', () => {
       await waitFor(() =>
         expect(screen.getByRole('region', { name: 'Answers' })).toHaveTextContent('21 / 39'),
       )
+    })
+  })
+
+  describe('loading each run on its own', () => {
+    // Holds back the given run ids until released; everything else answers at once.
+    function hold(...ids: string[]) {
+      let release!: () => void
+      const pending = new Promise<void>((resolve) => (release = resolve))
+      const original = fetchMock.getMockImplementation()!
+      fetchMock.mockImplementation(async (input, init) => {
+        if (ids.some((id) => String(input).endsWith(`/${id}`))) await pending
+        return original(input, init)
+      })
+      return () => release()
+    }
+    const box = (name: string) => screen.findByRole('region', { name })
+
+    it('says Not loaded for a failed run, in its box and its tab, and keeps the other run', async () => {
+      delete runs.r1 // 404
+      renderPage()
+      expect(await screen.findByRole('alert')).toHaveTextContent('Evaluation run not found.')
+      expect(await box('Retrieval')).toHaveTextContent('Not loaded.')
+      expect(screen.getByRole('tabpanel')).toHaveTextContent('Not loaded.')
+      expect(screen.queryByText('Loading…')).not.toBeInTheDocument()
+      await waitFor(async () => expect(await box('Answers')).toHaveTextContent('21 / 39'))
+      expect(await box('Answers')).not.toHaveTextContent('Not loaded.')
+      await openTab('Answers')
+      expect(await table('Correctness')).toBeInTheDocument()
+    })
+
+    it('never marks a run that is still loading as failed', async () => {
+      delete runs.a1 // the answer run fails
+      const release = hold('r1') // the retrieval run is still loading
+      renderPage()
+      expect(await screen.findByRole('alert')).toHaveTextContent('Evaluation run not found.')
+      expect(await box('Answers')).toHaveTextContent('Not loaded.')
+      expect(await box('Retrieval')).toHaveTextContent('Loading…')
+      expect(await box('Retrieval')).not.toHaveTextContent('Not loaded.')
+      await openTab('Latency')
+      expect(screen.getByRole('tabpanel')).toHaveTextContent('Not loaded.')
+      release()
+      await waitFor(async () => expect(await box('Retrieval')).toHaveTextContent('0.613'))
+      expect(await box('Answers')).toHaveTextContent('Not loaded.')
+    })
+
+    it('keeps the answer run loading when the retrieval run fails', async () => {
+      delete runs.r1
+      const release = hold('a1')
+      renderPage()
+      expect(await screen.findByRole('alert')).toHaveTextContent('Evaluation run not found.')
+      expect(await box('Retrieval')).toHaveTextContent('Not loaded.')
+      expect(await box('Answers')).toHaveTextContent('Loading…')
+      expect(await box('Answers')).not.toHaveTextContent('Not loaded.')
+      release()
+      await waitFor(async () => expect(await box('Answers')).toHaveTextContent('21 / 39'))
+    })
+
+    it('never shows the previous run under a new pick, loading or failed', async () => {
+      lists.retrieval = [retrievalRun(), retrievalRun('r2')]
+      renderPage()
+      await waitFor(async () => expect(await box('Retrieval')).toHaveTextContent('0.613'))
+      const release = hold('r2') // r2 is not in runs: it will fail once released
+      fireEvent.change(screen.getByLabelText('Retrieval run'), { target: { value: 'r2' } })
+      // While r2 loads: no numbers from r1 anywhere.
+      expect(await box('Retrieval')).toHaveTextContent('Loading…')
+      expect(await box('Retrieval')).not.toHaveTextContent('0.613')
+      expect(screen.queryByRole('table', { name: 'Ablations' })).not.toBeInTheDocument()
+      expect(screen.getByRole('tabpanel')).toHaveTextContent('Loading…')
+      release()
+      // After r2 fails: still nothing from r1.
+      expect(await screen.findByRole('alert')).toHaveTextContent('Evaluation run not found.')
+      expect(await box('Retrieval')).toHaveTextContent('Not loaded.')
+      expect(await box('Retrieval')).not.toHaveTextContent('0.613')
+      expect(screen.getByRole('tabpanel')).toHaveTextContent('Not loaded.')
+      expect(screen.queryByRole('table', { name: 'Ablations' })).not.toBeInTheDocument()
+      // The answer run was untouched by the retrieval pick.
+      expect(await box('Answers')).toHaveTextContent('21 / 39')
+    })
+
+    it('does not reload the other run when one pick changes', async () => {
+      lists.retrieval = [retrievalRun(), retrievalRun('r2')]
+      runs.r2 = retrievalRun('r2')
+      renderPage()
+      await waitFor(async () => expect(await box('Answers')).toHaveTextContent('21 / 39'))
+      const answerLoads = () =>
+        fetchMock.mock.calls.filter(([u]) => String(u).endsWith('/a1')).length
+      expect(answerLoads()).toBe(1)
+      fireEvent.change(screen.getByLabelText('Retrieval run'), { target: { value: 'r2' } })
+      await waitFor(async () => expect(await box('Retrieval')).toHaveTextContent('0.613'))
+      expect(answerLoads()).toBe(1)
     })
   })
 
