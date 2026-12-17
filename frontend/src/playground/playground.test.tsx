@@ -148,6 +148,23 @@ describe('playground', () => {
     expect(screen.getByText('Ordered by reranked, then hybrid, then semantic, then keyword rank.'))
   })
 
+  it('previews the start of each chunk on one line, whitespace collapsed', async () => {
+    reply = () =>
+      jsonResponse(
+        result({
+          chunks: {
+            ...result().chunks,
+            a: chunk('manual.pdf', '  Pump   service\n\n every\t37 days.  '),
+          },
+        }),
+      )
+    await runQuery()
+    const t = await table()
+    const preview = within(rows(t)[1]).getByText('Pump service every 37 days.', { selector: 'p' })
+    expect(preview).toHaveClass('truncate', 'text-muted')
+    expect(preview.textContent).toBe('Pump service every 37 days.') // exact, not normalized
+  })
+
   it('takes ranks and scores from the response, never from list positions', async () => {
     reply = () =>
       jsonResponse(
@@ -520,22 +537,29 @@ describe('playground', () => {
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     fireEvent.click(toggle) // Enter and Space activate a native button
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    const details = toggle.closest('tr')!.nextElementSibling as HTMLElement
     expect(
-      within(t).getByText('Pump service every 37 days. More text follows here.', {
+      within(details).getByText('Pump service every 37 days. More text follows here.', {
         selector: 'p',
       }),
     ).toBeInTheDocument()
     fireEvent.click(toggle)
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    expect(within(t).queryByText(/Pump service/)).not.toBeInTheDocument()
+    expect(within(t).queryByText('Semantic score')).not.toBeInTheDocument()
   })
 
   it('renders chunk text and filenames as text, never as HTML', async () => {
     await runQuery()
     const t = await table()
-    fireEvent.click(within(t).getByRole('button', { name: 'Details for C1' }))
+    const toggle = within(t).getByRole('button', { name: 'Details for C1' })
+    fireEvent.click(toggle)
     expect(document.querySelector('main img, main b')).toBeNull()
-    expect(within(t).getByText(HOSTILE, { selector: 'p' })).toBeInTheDocument()
+    const details = toggle.closest('tr')!.nextElementSibling as HTMLElement
+    expect(within(details).getByText(HOSTILE, { selector: 'p' })).toBeInTheDocument()
+    // The one-line preview is plain text too.
+    expect(within(toggle.closest('tr')!).getByText(HOSTILE, { selector: 'p' })).toHaveClass(
+      'truncate',
+    )
     expect(within(t).getAllByText(/<b>evil<\/b>\.docx/).length).toBeGreaterThan(0)
   })
 

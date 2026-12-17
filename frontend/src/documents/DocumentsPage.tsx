@@ -140,7 +140,7 @@ export function DocumentsPage() {
   function onDragOver(event: DragEvent<HTMLElement>) {
     if (!event.dataTransfer.types.includes('Files')) return
     event.preventDefault() // allows the drop
-    if (!uploading) setDragging(true)
+    if (!uploading && !atLimit) setDragging(true) // nothing can be dropped at the limit
   }
 
   function onDragLeave(event: DragEvent<HTMLElement>) {
@@ -298,7 +298,9 @@ export function DocumentsPage() {
 
       {docs !== null && docs.length > 0 && (
         <div className="relative mt-6 rounded-md border border-divider">
-          <table className="w-full table-fixed text-left">
+          {/* Separate borders: in the collapsed model cells cannot be rounded, and clipping the
+              wrapper instead would cut off the delete buttons' focus ring. */}
+          <table className="w-full table-fixed border-separate border-spacing-0 text-left">
             <caption className="sr-only">Your documents</caption>
             <colgroup>
               <col />
@@ -308,7 +310,7 @@ export function DocumentsPage() {
               <col className="hidden w-32 md:table-column" />
               <col className="w-12" />
             </colgroup>
-            <thead className="bg-surface text-caption text-muted">
+            <thead className="text-caption text-muted [&_th]:bg-surface [&_th:first-child]:rounded-tl-[calc(var(--radius-md)-1px)] [&_th:last-child]:rounded-tr-[calc(var(--radius-md)-1px)]">
               <tr>
                 <th scope="col" className="px-3 py-2 font-medium">
                   Name
@@ -336,7 +338,7 @@ export function DocumentsPage() {
                 const TypeIcon = TYPE_ICON[doc.mime_type] ?? File
                 const added = dateFormat.format(new Date(doc.created_at))
                 return (
-                  <tr key={doc.id} className="border-t border-divider">
+                  <tr key={doc.id} className="[&>td]:border-t [&>td]:border-divider">
                     <td className="px-3 py-2 align-top">
                       <div className="flex min-w-0 items-start gap-2">
                         <TypeIcon
@@ -359,7 +361,7 @@ export function DocumentsPage() {
                           {doc.status === 'failed' && (
                             <p className="mt-0.5 text-small text-danger">
                               {doc.error_message && <span>{doc.error_message} </span>}
-                              Delete it and upload the file again.
+                              Delete it, then upload a corrected file or try again.
                             </p>
                           )}
                         </div>

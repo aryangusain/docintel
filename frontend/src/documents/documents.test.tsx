@@ -88,11 +88,31 @@ describe('documents page', () => {
     expect(calls('POST')).toHaveLength(0)
   })
 
+  it('never invites a drop at the limit', async () => {
+    const ten = Array.from({ length: 10 }, (_, i) =>
+      doc('ready', { id: `d${i}`, filename: `f${i}.pdf` }),
+    )
+    fetchMock.mockResolvedValue(jsonResponse(ten))
+    render(<DocumentsPage />)
+    await flush()
+    const zone = screen.getByText('Drop a file here to upload').closest('div')!.parentElement!
+    const file = new File(['x'], 'a.txt', { type: 'text/plain' })
+    fireEvent.dragEnter(zone, { dataTransfer: { types: ['Files'], files: [file] } })
+    fireEvent.dragOver(zone, { dataTransfer: { types: ['Files'], files: [file] } })
+    expect(screen.queryByText('Drop to upload')).not.toBeInTheDocument()
+    expect(zone).not.toHaveClass('border-info')
+    expect(zone).toHaveClass('border-dashed')
+  })
+
   it('tells how to recover a failed document', async () => {
     fetchMock.mockResolvedValue(jsonResponse([doc('failed', { error_message: 'No text found.' })]))
     render(<DocumentsPage />)
     await flush()
-    expect(screen.getByText(/Delete it and upload the file again/)).toBeInTheDocument()
+    // The backend's reason first, then what to do.
+    const hint = screen.getByText(/Delete it, then upload a corrected file or try again\./)
+    expect(hint).toHaveTextContent(
+      /^No text found\. Delete it, then upload a corrected file or try again\.$/,
+    )
   })
 
   it('shows a failed document with its error and a text status', async () => {

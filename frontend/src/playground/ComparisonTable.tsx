@@ -105,6 +105,10 @@ export function ComparisonTable({ rows, chunks }: Props) {
                     {/* Wraps instead of truncating: two documents never look the same. */}
                     <p className="break-words">{chunk.filename}</p>
                     {where && <p className="text-small break-words text-muted">{where}</p>}
+                    {/* One line, cut by CSS; the slice only keeps the DOM small. */}
+                    <p className="truncate text-small text-muted">
+                      {chunk.text.slice(0, 400).replace(/\s+/g, ' ').trim()}
+                    </p>
                     <ContextLabel row={row} />
                   </td>
                   {RANKED.map((r, i) => (
