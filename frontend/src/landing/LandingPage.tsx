@@ -13,10 +13,8 @@ import { Link } from 'react-router-dom'
 import { useAuth } from '../auth/context'
 import { ExampleAnswer } from '../components/ExampleAnswer'
 import { Wordmark } from '../components/Wordmark'
-import { MAX_FILE_MB } from '../documents/DocumentsPage'
+import { MAX_FILE_MB, MAX_PDF_PAGES } from '../documents/DocumentsPage'
 import { githubUrl } from '../lib/env'
-
-const MAX_PDF_PAGES = 50 // mirrors the backend default (MAX_PDF_PAGES)
 
 const STEPS: [LucideIcon, string, string][] = [
   [

@@ -1,6 +1,16 @@
 import { useEffect, useId, useRef, useState, type ChangeEvent, type DragEvent } from 'react'
 import { flushSync } from 'react-dom'
-import { CircleAlert, CircleCheck, Clock, LoaderCircle, Trash2, Upload } from 'lucide-react'
+import {
+  CircleAlert,
+  CircleCheck,
+  Clock,
+  File,
+  FileText,
+  FileType,
+  LoaderCircle,
+  Trash2,
+  Upload,
+} from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { errorText } from '../lib/api'
@@ -11,6 +21,8 @@ import { PageHeader } from '../components/PageHeader'
 // because when the server answers 413 early, browsers often report a network error instead.
 export const MAX_FILE_MB = 5
 export const POLL_MS = 2000
+export const MAX_DOCS = 10 // mirrors the backend default (MAX_DOCS_PER_USER)
+export const MAX_PDF_PAGES = 50 // mirrors the backend default (MAX_PDF_PAGES)
 const MAX_POLL_MS = 30_000
 
 const STATUS: Record<
@@ -31,6 +43,12 @@ const TYPE_LABEL: Record<string, string> = {
   'application/pdf': 'PDF',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'DOCX',
   'text/plain': 'TXT',
+}
+
+const TYPE_ICON: Record<string, LucideIcon> = {
+  'application/pdf': FileText,
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': FileType,
+  'text/plain': File,
 }
 
 const inProgress = (d: DocumentItem) => d.status === 'pending' || d.status === 'indexing'
@@ -132,7 +150,7 @@ export function DocumentsPage() {
   function onDrop(event: DragEvent<HTMLElement>) {
     event.preventDefault()
     setDragging(false)
-    if (uploading) return
+    if (uploading || (docs !== null && docs.length >= MAX_DOCS)) return
     const files = event.dataTransfer.files
     if (files.length > 1) {
       setNotice(null)
@@ -187,6 +205,9 @@ export function DocumentsPage() {
   }
 
   const empty = docs !== null && docs.length === 0
+  // The backend counts every document the user has, whatever its status, toward the limit.
+  const atLimit = docs !== null && docs.length >= MAX_DOCS
+  const hasFailed = docs?.some((d) => d.status === 'failed') ?? false
   const uploadedStatus = uploaded && docs?.find((d) => d.id === uploaded.id)?.status
   const message = !uploaded
     ? notice
@@ -198,23 +219,39 @@ export function DocumentsPage() {
 
   return (
     <section aria-labelledby="documents-heading">
-      <PageHeader id="documents-heading" title="Documents" />
+      <PageHeader
+        id="documents-heading"
+        title="Documents"
+        description={
+          // Shown only once the list has loaded: never a made-up 0.
+          docs !== null && (
+            <>
+              {docs.length} of {MAX_DOCS} documents
+              {hasFailed && ' · failed documents count toward the limit'}
+            </>
+          )
+        }
+      />
 
       <div
         onDragEnter={onDragOver}
         onDragOver={onDragOver}
         onDragLeave={onDragLeave}
         onDrop={onDrop}
-        className={`flex min-h-20 flex-wrap items-center gap-x-4 gap-y-2 rounded-md border px-4 py-3 transition-colors duration-150 ${
-          dragging ? 'border-info bg-raised' : 'border-dashed border-control bg-surface'
-        }`}
+        className={`flex flex-wrap items-center gap-x-4 gap-y-3 rounded-md border px-4 transition-colors duration-150 ${
+          empty ? 'min-h-36 py-6' : 'min-h-16 py-3'
+        } ${dragging ? 'border-info bg-raised' : 'border-dashed border-control bg-surface'}`}
       >
         <Upload aria-hidden="true" className="size-5 text-muted" />
         <div className="mr-auto">
           <p className="font-medium">
             {dragging ? 'Drop to upload' : 'Drop a file here to upload'}
           </p>
-          <p className="text-small text-muted">PDF, DOCX or TXT, up to {MAX_FILE_MB} MB.</p>
+          <p className="text-small text-muted">
+            {atLimit
+              ? `You have ${MAX_DOCS} documents, the limit. Delete one to upload another.`
+              : `PDF, DOCX or TXT, up to ${MAX_FILE_MB} MB.`}
+          </p>
         </div>
         <input
           ref={inputRef}
@@ -223,7 +260,7 @@ export function DocumentsPage() {
           accept=".pdf,.docx,.txt"
           className="peer sr-only"
           onChange={onFile}
-          disabled={uploading}
+          disabled={uploading || atLimit}
         />
         <label
           htmlFor={inputId}
@@ -247,39 +284,48 @@ export function DocumentsPage() {
 
       {docs === null && !listError && <p className="mt-6 text-muted">Loading documents…</p>}
       {empty && (
-        <p className="mt-6 text-muted">No documents yet. Files you upload are listed here.</p>
+        <div className="mt-6 flex items-start gap-3">
+          <FileText aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-muted" />
+          <div>
+            <p className="font-medium">No documents yet</p>
+            <p className="text-muted">
+              Upload a file above. Once it is indexed you can ask questions about it in Chat. PDFs
+              can have up to {MAX_PDF_PAGES} pages, and scanned documents are not supported.
+            </p>
+          </div>
+        </div>
       )}
 
       {docs !== null && docs.length > 0 && (
-        <div className="relative mt-6 overflow-x-auto rounded-md border border-divider">
-          <table className="w-full min-w-[40rem] table-fixed text-left">
+        <div className="relative mt-6 rounded-md border border-divider">
+          <table className="w-full table-fixed text-left">
             <caption className="sr-only">Your documents</caption>
             <colgroup>
-              <col className="w-16" />
               <col />
-              <col className="w-24" />
+              <col className="hidden w-20 sm:table-column" />
+              <col className="hidden w-24 sm:table-column" />
               <col className="w-28" />
-              <col className="w-32" />
-              <col className="w-14" />
+              <col className="hidden w-32 md:table-column" />
+              <col className="w-12" />
             </colgroup>
-            <thead className="bg-surface text-small text-muted">
+            <thead className="bg-surface text-caption text-muted">
               <tr>
-                <th scope="col" className="px-3 py-2 font-medium">
-                  Type
-                </th>
                 <th scope="col" className="px-3 py-2 font-medium">
                   Name
                 </th>
-                <th scope="col" className="px-3 py-2 text-right font-medium">
+                <th scope="col" className="hidden px-3 py-2 font-medium sm:table-cell">
+                  Type
+                </th>
+                <th scope="col" className="hidden px-3 py-2 text-right font-medium sm:table-cell">
                   Size
                 </th>
                 <th scope="col" className="px-3 py-2 font-medium">
                   Status
                 </th>
-                <th scope="col" className="px-3 py-2 font-medium">
+                <th scope="col" className="hidden px-3 py-2 font-medium md:table-cell">
                   Added
                 </th>
-                <th scope="col" className="px-3 py-2">
+                <th scope="col" className="px-1 py-2">
                   <span className="sr-only">Delete</span>
                 </th>
               </tr>
@@ -287,18 +333,42 @@ export function DocumentsPage() {
             <tbody>
               {docs.map((doc) => {
                 const status = STATUS[doc.status]
+                const TypeIcon = TYPE_ICON[doc.mime_type] ?? File
+                const added = dateFormat.format(new Date(doc.created_at))
                 return (
                   <tr key={doc.id} className="border-t border-divider">
-                    <td className="data px-3 py-2 align-top text-muted">{typeLabel(doc)}</td>
                     <td className="px-3 py-2 align-top">
-                      <p className="truncate" title={doc.filename}>
-                        {doc.filename}
-                      </p>
-                      {doc.status === 'failed' && doc.error_message && (
-                        <p className="mt-0.5 text-small text-danger">{doc.error_message}</p>
-                      )}
+                      <div className="flex min-w-0 items-start gap-2">
+                        <TypeIcon
+                          aria-hidden="true"
+                          className="mt-0.5 size-4 shrink-0 text-muted"
+                        />
+                        <div className="min-w-0">
+                          {/* Wraps instead of truncating: two names never look the same. */}
+                          <p className="break-words">{doc.filename}</p>
+                          <p className="text-small text-muted sm:hidden">
+                            {typeLabel(doc)} ·{' '}
+                            <span className="data whitespace-nowrap">
+                              {formatSize(doc.size_bytes)}
+                            </span>{' '}
+                            · <span className="data whitespace-nowrap">{added}</span>
+                          </p>
+                          {inProgress(doc) && (
+                            <p className="text-small text-muted">Searchable once ready.</p>
+                          )}
+                          {doc.status === 'failed' && (
+                            <p className="mt-0.5 text-small text-danger">
+                              {doc.error_message && <span>{doc.error_message} </span>}
+                              Delete it and upload the file again.
+                            </p>
+                          )}
+                        </div>
+                      </div>
                     </td>
-                    <td className="data px-3 py-2 text-right align-top text-muted">
+                    <td className="data hidden px-3 py-2 align-top text-muted sm:table-cell">
+                      {typeLabel(doc)}
+                    </td>
+                    <td className="data hidden px-3 py-2 text-right align-top text-muted sm:table-cell">
                       {formatSize(doc.size_bytes)}
                     </td>
                     <td className="px-3 py-2 align-top">
@@ -307,10 +377,8 @@ export function DocumentsPage() {
                         {status.label}
                       </span>
                     </td>
-                    <td className="data px-3 py-2 align-top text-muted">
-                      <time dateTime={doc.created_at}>
-                        {dateFormat.format(new Date(doc.created_at))}
-                      </time>
+                    <td className="data hidden px-3 py-2 align-top text-muted md:table-cell">
+                      <time dateTime={doc.created_at}>{added}</time>
                     </td>
                     <td className="px-1 py-1 text-right align-top">
                       <button

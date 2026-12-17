@@ -126,6 +126,32 @@ describe('chat', () => {
     expect(await screen.findByText(/Ask a question about your documents/)).toBeInTheDocument()
   })
 
+  it('fills the box from a sentence starter, with the caret at the end, and never sends', async () => {
+    renderChat()
+    const starters = await screen.findAllByRole('button', { name: /…$/ })
+    expect(starters.map((b) => b.textContent)).toEqual([
+      'What does the document say about…',
+      'What are the steps to…',
+      'What is the limit for…',
+      'Who is responsible for…',
+    ])
+    const box = screen.getByLabelText('Question') as HTMLTextAreaElement
+    await waitFor(() => expect(box).toBeEnabled())
+    fireEvent.click(starters[1])
+    expect(box).toHaveValue('What are the steps to ')
+    expect(box).toHaveFocus()
+    expect(box.selectionStart).toBe('What are the steps to '.length)
+    expect(box.selectionEnd).toBe('What are the steps to '.length)
+    expect(queryBodies).toHaveLength(0)
+  })
+
+  it('hides the sentence starters when nothing is ready', async () => {
+    docs = [readyDoc('d1', 'manual.pdf', 'indexing')]
+    renderChat()
+    await screen.findByRole('link', { name: 'Upload one on the Documents page' })
+    expect(screen.queryByRole('button', { name: /…$/ })).not.toBeInTheDocument()
+  })
+
   it('links to Documents when nothing is ready', async () => {
     docs = [readyDoc('d1', 'manual.pdf', 'indexing')]
     renderChat()

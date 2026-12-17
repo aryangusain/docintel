@@ -1,4 +1,4 @@
-import { ExternalLink, X } from 'lucide-react'
+import { ExternalLink, FileText, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import {
   fetchSourceContext,
@@ -121,7 +121,10 @@ export function SourcePanel({ citation, onClose, docked }: Props) {
           <h2 id={`${PANEL_ID}-title`} className="text-small text-muted">
             Source {citation.n}
           </h2>
-          <p className="font-medium break-all">{citation.filename}</p>
+          <p className="mt-1 flex items-start gap-2 font-medium">
+            <FileText aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted" />
+            <span className="min-w-0 break-all">{citation.filename}</span>
+          </p>
           {location && (
             <p className={page !== null ? 'data text-muted' : 'text-muted'}>{location}</p>
           )}
