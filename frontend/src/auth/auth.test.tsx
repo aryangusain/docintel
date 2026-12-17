@@ -111,6 +111,95 @@ describe('login page', () => {
     expect(screen.getByLabelText('Password')).toHaveFocus()
   })
 
+  it('shows and hides the password without submitting or losing it', async () => {
+    renderApp('/login')
+    await screen.findByRole('heading', { name: 'Log in' })
+    fill()
+    const password = screen.getByLabelText('Password')
+    const toggle = screen.getByRole('button', { name: 'Show password' })
+    expect(toggle).toHaveAttribute('type', 'button')
+    expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    expect(password).toHaveAttribute('type', 'password')
+    toggle.focus()
+    fireEvent.click(toggle) // a native button: Enter and Space activate it
+    expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    expect(password).toHaveAttribute('type', 'text')
+    expect(password).toHaveValue('secret123')
+    expect(toggle).toHaveFocus()
+    expect(supabase.auth.signInWithPassword).not.toHaveBeenCalled()
+    fireEvent.click(toggle)
+    expect(password).toHaveAttribute('type', 'password')
+    expect(password).toHaveValue('secret123')
+  })
+
+  it('hides the password again when switching between log in and sign up', async () => {
+    renderApp('/login')
+    await screen.findByRole('heading', { name: 'Log in' })
+    fireEvent.click(screen.getByRole('button', { name: 'Show password' }))
+    expect(screen.getByLabelText('Password')).toHaveAttribute('type', 'text')
+    fireEvent.click(screen.getByRole('button', { name: 'Create an account' }))
+    expect(screen.getByLabelText('Password')).toHaveAttribute('type', 'password')
+    expect(screen.getByRole('button', { name: 'Show password' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    )
+  })
+
+  it('shows a loading state, then moves focus to the error', async () => {
+    let finish!: (v: unknown) => void
+    supabase.auth.signInWithPassword.mockReturnValue(new Promise((resolve) => (finish = resolve)))
+    renderApp('/login')
+    await screen.findByRole('heading', { name: 'Log in' })
+    fill()
+    fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
+    const pending = await screen.findByRole('button', { name: 'Logging in…' })
+    expect(pending).toBeDisabled()
+    expect(screen.getByLabelText('Email')).toBeDisabled()
+    expect(screen.getByLabelText('Password')).toBeDisabled()
+    await act(async () =>
+      finish({ data: { session: null }, error: { message: 'Invalid login credentials' } }),
+    )
+    const alert = screen.getByRole('alert')
+    expect(alert).toHaveTextContent('Invalid login credentials')
+    expect(alert).toHaveFocus()
+    expect(screen.getByLabelText('Password')).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Log in' })).toBeEnabled()
+  })
+
+  it('keeps the network error wording and focuses it', async () => {
+    supabase.auth.signInWithPassword.mockRejectedValue(new TypeError('Failed to fetch'))
+    renderApp('/login')
+    await screen.findByRole('heading', { name: 'Log in' })
+    fill()
+    fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
+    const alert = await screen.findByText('Could not reach the sign-in service. Try again.')
+    expect(screen.getByRole('alert')).toHaveFocus()
+    expect(alert).toBeInTheDocument()
+  })
+
+  it('shows a loading state for sign-up and focuses the result', async () => {
+    let finish!: (v: unknown) => void
+    supabase.auth.signUp.mockReturnValue(new Promise((resolve) => (finish = resolve)))
+    await signUp()
+    expect(await screen.findByRole('button', { name: 'Creating account…' })).toBeDisabled()
+    await act(async () =>
+      finish({
+        data: { session: null, user: { id: 'u1', identities: [{ id: 'i1' }] } },
+        error: null,
+      }),
+    )
+    expect(screen.getByText(CONFIRM_EMAIL)).toHaveFocus()
+  })
+
+  it('focuses Log in instead when the account exists', async () => {
+    supabase.auth.signUp.mockResolvedValue({
+      data: { session: null, user: { id: 'u1', identities: [] } },
+      error: null,
+    })
+    await signUp()
+    expect(await screen.findByRole('button', { name: 'Log in instead' })).toHaveFocus()
+  })
+
   it('shows other sign-up errors as-is', async () => {
     supabase.auth.signUp.mockResolvedValue({
       data: { session: null, user: null },

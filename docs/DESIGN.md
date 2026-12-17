@@ -114,6 +114,10 @@ text alternative.
 - Dense tool UI: tables over card grids, left-aligned text, no cards inside cards.
 - Breakpoints: Tailwind defaults. The sidebar appears from `md` (768px); the chat source panel
   docks from 1024px.
+- Chat: the conversation and the question box share one reading column of about 70ch. The
+  question box sits on a solid `bg` background below the conversation. Questions are right-aligned
+  `raised` blocks; answers are full width with no box, at reading size (16px/1.7). The docked
+  source panel is 400px wide on `surface`.
 
 ## Shape and depth
 

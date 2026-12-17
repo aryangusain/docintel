@@ -1,3 +1,14 @@
+import {
+  ChartColumn,
+  FlaskConical,
+  MessageSquare,
+  Quote,
+  ShieldCheck,
+  TextSearch,
+  Upload,
+  type LucideIcon,
+} from 'lucide-react'
+import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../auth/context'
 import { ExampleAnswer } from '../components/ExampleAnswer'
@@ -7,19 +18,46 @@ import { githubUrl } from '../lib/env'
 
 const MAX_PDF_PAGES = 50 // mirrors the backend default (MAX_PDF_PAGES)
 
-const STEPS = [
-  ['Upload a file', 'Add a PDF, Word or text file to your library and it is indexed for search.'],
-  ['Ask a question', 'Type a question in plain language and the answer appears as it is written.'],
+const STEPS: [LucideIcon, string, string][] = [
   [
+    Upload,
+    'Upload a file',
+    'Add a PDF, Word or text file to your library and it is indexed for search.',
+  ],
+  [
+    MessageSquare,
+    'Ask a question',
+    'Type a question in plain language and the answer appears as it is written.',
+  ],
+  [
+    TextSearch,
     'Open the source and check it',
     'Click a citation to read the full passage the answer is based on.',
   ],
-] as const
+]
 
-const CHECKS = [
-  'Citations are built from the retrieved passages, not written by the model.',
-  'If nothing relevant is found, it is told to say so instead of guessing.',
-  'Text inside your files is treated as data, never as instructions.',
+// Only what exists today. No evaluation numbers: the results are not official yet.
+const FEATURES: [LucideIcon, string, string][] = [
+  [
+    Quote,
+    'Citations you can check',
+    'Citations are built from the retrieved passages, not written by the model, and each one opens its source. If nothing relevant is found, it is told to say so instead of guessing.',
+  ],
+  [
+    FlaskConical,
+    'Retrieval playground',
+    'Run a question through semantic, keyword, hybrid and reranked search and see how each stage ranks the passages, without generating an answer.',
+  ],
+  [
+    ChartColumn,
+    'Evaluation dashboard',
+    'Saved evaluation runs on a fixed question set: retrieval ablations, refusals, answer quality and latency, with the limits of each run stated.',
+  ],
+  [
+    ShieldCheck,
+    'Security',
+    'Each account sees only its own documents, filtered in the database query. Text inside your files is treated as data, never as instructions.',
+  ],
 ]
 
 /**
@@ -28,7 +66,7 @@ const CHECKS = [
  */
 function Actions({ where }: { where: 'header' | 'hero' }) {
   const auth = useAuth()
-  if (auth.status === 'loading') return <div aria-hidden="true" className="h-[2.125rem]" />
+  if (auth.status === 'loading') return <div aria-hidden="true" className="h-9" />
   if (auth.status === 'signedIn') {
     return (
       <Link to="/documents" className="btn btn-primary">
@@ -50,28 +88,64 @@ function Actions({ where }: { where: 'header' | 'hero' }) {
   )
 }
 
-const SECTION = 'border-t border-divider py-14 sm:py-20 lg:grid lg:grid-cols-[16rem_1fr] lg:gap-12'
+const INNER = 'mx-auto max-w-6xl px-4 sm:px-8'
+const H2 = 'text-[1.75rem] leading-[2.125rem] font-semibold tracking-[-0.03125rem]'
+
+/** A full-width band: the background runs edge to edge, the content stays in the page column. */
+function Band({
+  id,
+  title,
+  raised,
+  children,
+}: {
+  id: string
+  title: string
+  raised?: boolean
+  children: ReactNode
+}) {
+  return (
+    <section aria-labelledby={`${id}-heading`} className={raised ? 'bg-raised' : ''}>
+      <div className={`${INNER} py-16 lg:py-24`}>
+        <h2 id={`${id}-heading`} className={H2}>
+          {title}
+        </h2>
+        <div className="mt-10">{children}</div>
+      </div>
+    </section>
+  )
+}
+
+function IconItem({ Icon, title, text }: { Icon: LucideIcon; title: string; text: string }) {
+  return (
+    <>
+      <Icon aria-hidden="true" className="size-5 text-accent" />
+      <h3 className="mt-3 text-reading font-semibold">{title}</h3>
+      <p className="mt-1 max-w-[52ch] text-reading text-muted">{text}</p>
+    </>
+  )
+}
 
 export function LandingPage() {
   const repo = githubUrl(import.meta.env)
   return (
     <div className="min-h-screen">
       <title>DocIntel: ask your documents, check every answer</title>
-      {/* Aligned with the page column below, unlike the app shell's full-width inset. */}
-      <header className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-4 sm:px-8">
+      <header className={`${INNER} flex items-center justify-between gap-3 py-4`}>
         <Wordmark inset={false} />
         <nav aria-label="Account">
           <Actions where="header" />
         </nav>
       </header>
 
-      <main className="mx-auto max-w-6xl px-4 sm:px-8">
-        <section className="grid items-start gap-12 py-14 sm:py-20 lg:grid-cols-[minmax(0,1fr)_minmax(0,28rem)] lg:gap-16">
+      <main>
+        <section
+          className={`${INNER} grid items-center gap-10 pt-8 pb-16 lg:grid-cols-[minmax(0,1fr)_minmax(0,36rem)] lg:gap-16 lg:pt-6 lg:pb-24`}
+        >
           <div className="max-w-xl">
-            <h1 className="text-[2rem] leading-[1.15] font-semibold tracking-tight text-balance sm:text-[2.5rem]">
+            <h1 className="text-[2.125rem] leading-[2.5rem] font-semibold tracking-[-0.05rem] text-balance sm:text-[3rem] sm:leading-[3.25rem] sm:tracking-[-0.075rem]">
               Ask your documents. Check every answer.
             </h1>
-            <p className="mt-5 text-base leading-[1.7] text-muted sm:text-lg">
+            <p className="mt-5 text-reading text-muted sm:text-lg sm:leading-[1.7]">
               Upload PDF, Word or text files and ask questions in plain language. Every citation
               opens the exact passage it came from.
             </p>
@@ -82,41 +156,28 @@ export function LandingPage() {
           <ExampleAnswer />
         </section>
 
-        <section aria-labelledby="how-heading" className={SECTION}>
-          <h2 id="how-heading" className="text-title font-semibold">
-            How it works
-          </h2>
-          <ol className="mt-6 grid gap-8 sm:grid-cols-3 lg:mt-0">
-            {STEPS.map(([title, text], i) => (
+        <Band id="how" title="How it works" raised>
+          <ol className="grid gap-10 sm:grid-cols-3">
+            {STEPS.map(([Icon, title, text]) => (
               <li key={title}>
-                <span aria-hidden="true" className="data text-muted">
-                  {i + 1}
-                </span>
-                <h3 className="mt-2 text-base font-semibold">{title}</h3>
-                <p className="mt-1 leading-[1.7] text-muted">{text}</p>
+                <IconItem Icon={Icon} title={title} text={text} />
               </li>
             ))}
           </ol>
-        </section>
+        </Band>
 
-        <section aria-labelledby="checked-heading" className={SECTION}>
-          <h2 id="checked-heading" className="text-title font-semibold">
-            Built to be checked
-          </h2>
-          <ul className="mt-6 max-w-2xl space-y-4 text-base leading-[1.7] lg:mt-0">
-            {CHECKS.map((text) => (
-              <li key={text} className="border-l-2 border-control pl-4">
-                {text}
+        <Band id="features" title="Built to be checked">
+          <ul className="grid gap-x-16 gap-y-10 md:grid-cols-2">
+            {FEATURES.map(([Icon, title, text]) => (
+              <li key={title}>
+                <IconItem Icon={Icon} title={title} text={text} />
               </li>
             ))}
           </ul>
-        </section>
+        </Band>
 
-        <section aria-labelledby="know-heading" className={SECTION}>
-          <h2 id="know-heading" className="text-title font-semibold">
-            Good to know
-          </h2>
-          <div className="mt-6 max-w-2xl space-y-4 text-base leading-[1.7] lg:mt-0">
+        <Band id="know" title="Good to know" raised>
+          <div className="max-w-2xl space-y-4 text-reading">
             <ul className="list-disc space-y-2 pl-6 marker:text-muted">
               <li>
                 PDF, DOCX and TXT files up to <span className="data">{MAX_FILE_MB} MB</span>.
@@ -131,12 +192,14 @@ export function LandingPage() {
               answer, so do not upload confidential files.
             </p>
           </div>
-        </section>
+        </Band>
       </main>
 
-      <footer className="border-t border-divider">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-6 text-small text-muted sm:px-8">
-          <span>DocIntel</span>
+      <footer>
+        <div
+          className={`${INNER} flex items-center justify-between gap-4 py-8 text-small text-muted`}
+        >
+          <Wordmark inset={false} />
           {repo && (
             <a href={repo} className="text-info underline underline-offset-2">
               GitHub
