@@ -176,7 +176,7 @@ export function LandingPage() {
 
       <main>
         <section
-          className={`${INNER} grid items-center gap-10 pt-8 pb-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,36rem)] lg:gap-16 lg:pt-6 lg:pb-18`}
+          className={`${INNER} grid items-center min-h-screen gap-10 pt-8 pb-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,36rem)] lg:gap-16 lg:pt-6 lg:pb-18`}
         >
           <div className="max-w-xl">
             {/* Exactly two lines from xl; it wraps naturally on narrower screens. */}

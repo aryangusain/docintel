@@ -29,7 +29,8 @@ const ROWS = compareRows({ stages: EXAMPLE_STAGES })
  */
 export function RankingExample() {
   return (
-    <ExampleFrame hint="Select a row to see its scores and text.">
+    // On the surface band: a bg frame, so the expanded row's surface panel stands out too.
+    <ExampleFrame tone="bg" hint="Select a row to see its scores and text.">
       <p>
         <span className="text-muted">Question: </span>
         {EXAMPLE_QUESTION}

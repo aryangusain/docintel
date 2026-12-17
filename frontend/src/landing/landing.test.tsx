@@ -159,6 +159,9 @@ describe('landing sections', () => {
     const figures = screen.getAllByRole('figure')
     expect(figures).toHaveLength(3) // the answer, the refusal and the ranking table
     figures.forEach((f) => expect(f).toHaveAccessibleName('Example'))
+    // The answer and refusal frames keep the surface panel.
+    const panels = figures.map((f) => f.querySelector('.rounded-lg')!)
+    expect(panels.map((p) => p.classList.contains('bg-surface'))).toEqual([true, true, false])
   })
 
   it("shows the backend's refusal word for word, with no citation and no evidence colour", async () => {
@@ -216,6 +219,11 @@ describe('landing sections', () => {
     expect(within(details).getByText(EXAMPLE_CHUNKS.cartridge.text)).toBeInTheDocument()
     expect(details).toHaveTextContent('Keyword score– (not in this list)')
     expect(details).toHaveTextContent('Hybrid score0.0164')
+    // Band (surface) > frame (bg) > expanded panel (surface): each layer differs from its parent.
+    const frame = within(table.closest('figure')!).getByRole('table').closest('.rounded-lg')!
+    expect(frame).toHaveClass('bg-bg')
+    expect(frame.closest('section')).toHaveClass('bg-surface')
+    expect(details.querySelector('.bg-surface')).not.toBeNull()
   })
 
   it('makes no API request, even when a row is opened', async () => {

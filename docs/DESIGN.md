@@ -128,7 +128,9 @@ text alternative.
 - Landing previews show the product with its own components on example data (the citation
   answer, the refusal, the Playground `ComparisonTable`), never screenshots or stock images. All
   share `components/ExampleFrame`: an "Example" caption with an optional hint, then a `surface`
-  panel with a 1px `divider` border and `lg` radius. No glows or gradients. They fetch nothing and
+  panel with a 1px `divider` border and `lg` radius. No glows or gradients. A frame on a `surface`
+  band uses `tone="bg"` (the ranking example), so the frame stands out from the band and the
+  expanded row's `surface` panel stands out from the frame. The others stay `surface` on `bg`. They fetch nothing and
   work signed out; any control in them really works.
 - Breakpoints: Tailwind defaults. The sidebar appears from `md` (768px); the chat source panel
   docks from 1024px.
