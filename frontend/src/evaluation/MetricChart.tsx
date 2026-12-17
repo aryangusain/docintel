@@ -10,7 +10,7 @@ interface Props {
   data: ChartPoint[]
 }
 
-const TICK = { fill: 'var(--color-muted)', fontSize: 11 }
+const TICK = { fill: 'var(--color-muted)', fontSize: 12 }
 
 /**
  * One metric across the ablations: a single series in one token colour, so no legend. The
@@ -20,6 +20,14 @@ export function MetricChart({ title, data }: Props) {
   return (
     <figure className="min-w-0">
       <figcaption className="mb-1 text-small text-muted">{title}</figcaption>
+      {/* The values as text, for screen readers; the table above shows them to everyone. */}
+      <ul className="sr-only">
+        {data.map((d) => (
+          <li key={d.name}>
+            {d.name}: {d.value === null ? 'missing' : d.value.toFixed(3)}
+          </li>
+        ))}
+      </ul>
       <BarChart
         responsive
         style={{ width: '100%', height: 150 }}

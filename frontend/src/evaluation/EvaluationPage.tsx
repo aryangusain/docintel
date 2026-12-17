@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { TriangleAlert } from 'lucide-react'
 import { errorText } from '../lib/api'
 import {
@@ -26,7 +26,7 @@ const ABLATION_LABELS: Record<string, string> = {
   '+keyword': '+ Keyword (interleave)',
   '+rrf': '+ RRF',
   '+rerank': '+ Rerank',
-  '+dedup': '+ Dedup (defaults)',
+  '+dedup': '+ Dedup',
 }
 const METRICS = [
   ['recall_at_1', 'Recall@1'],
@@ -69,8 +69,69 @@ const CLI_COMMANDS = ['retrieval', 'answer']
   )
   .join('\n')
 
+const NOT_APPLICABLE = 'not applicable'
+const JUDGE_NOTE = 'The same model wrote and judged these answers, so it can share its blind spots.'
+
+type CategoryMetric = 'recall' | 'mrr'
+const TABS = [
+  ['retrieval', 'Retrieval'],
+  ['answers', 'Answers'],
+  ['latency', 'Latency'],
+  ['method', 'Method and limits'],
+] as const
+type Tab = (typeof TABS)[number][0]
+
 const short = (v: unknown, n: number) => text(v)?.slice(0, n) ?? MISSING
-const label = (name: string) => ABLATION_LABELS[name] ?? name
+
+/** The ablation whose saved config equals the run's saved defaults, if the run records both. */
+function defaultAblation(run: Run): string | null {
+  const defaults = at(run.config, 'defaults')
+  const keys = keysOf(defaults)
+  if (keys.length === 0) return null
+  return (
+    ablations(run.metrics).find((name) => {
+      const config = at(run.config, 'ablations', name)
+      return (
+        keysOf(config).length === keys.length &&
+        keys.every((k) => JSON.stringify(at(config, k)) === JSON.stringify(at(defaults, k)))
+      )
+    }) ?? null
+  )
+}
+
+/** K of the default final context, from the run; null when the run does not record it. */
+const defaultK = (run: Run) => num(at(run.config, 'defaults', 'final_context_chunks'))
+
+function label(name: string, defaults: string | null = null) {
+  const base = ABLATION_LABELS[name] ?? name
+  return name === defaults ? `${base} (defaults)` : base
+}
+
+function environment(run: RunSummary): string {
+  if (run.environment === 'local') return 'Local, not official'
+  return run.environment === 'ec2' ? 'EC2' : MISSING
+}
+
+/** A judge mean: "not applicable" when nothing needed judging, "missing" when verdicts are. */
+function judgeValue(metric: unknown): string {
+  const value = num(at(metric, 'value'))
+  const n = num(at(metric, 'n'))
+  if (value !== null && n !== 0) return value.toFixed(3) // no verdicts: never a score
+  return n === 0 && num(at(metric, 'missing')) === 0 ? NOT_APPLICABLE : MISSING
+}
+
+const withUnit = (v: string, unit: string) => (v === MISSING ? v : `${v} ${unit}`)
+
+function scored(metric: unknown): string {
+  const n = num(at(metric, 'n'))
+  return n === null ? `answers scored: ${MISSING}` : `${n} ${n === 1 ? 'answer' : 'answers'} scored`
+}
+
+/** The run says the judge and the answering model are the same; absent fields say nothing. */
+function sameJudge(run: Run): boolean {
+  const judge = text(at(run.config, 'judge_model'))
+  return judge !== null && judge === run.llm_model
+}
 
 function ablations(metrics: Record<string, unknown>): string[] {
   const names = keysOf(metrics)
@@ -117,7 +178,6 @@ function RowHead({ children }: { children: ReactNode }) {
 const tr = 'border-b border-divider'
 
 function RunHeader({ run, title }: { run: Run; title: string }) {
-  const local = run.environment === 'local'
   const models = [
     text(at(run.config, 'embedding_model')) ?? MISSING,
     text(at(run.config, 'reranker_model')) ?? MISSING,
@@ -129,7 +189,7 @@ function RunHeader({ run, title }: { run: Run; title: string }) {
       run.kind === 'retrieval' ? 'Answerable questions' : 'Questions',
       <span className="data">{count(run.question_count)}</span>,
     ],
-    ['Environment', local ? 'Local, not official' : run.environment === 'ec2' ? 'EC2' : MISSING],
+    ['Environment', environment(run)],
     ['Date', <span className="data">{fmtDate(run.created_at)}</span>],
     [
       'Git',
@@ -158,19 +218,33 @@ function RunHeader({ run, title }: { run: Run; title: string }) {
   )
 }
 
-function RetrievalSection({ run }: { run: Run }) {
+function RetrievalSection({
+  run,
+  metric,
+  onMetric,
+}: {
+  run: Run
+  metric: CategoryMetric
+  onMetric: (m: CategoryMetric) => void
+}) {
   const names = ablations(run.metrics)
-  const metric = (name: string, key: string, category?: string) =>
+  const defaults = defaultAblation(run)
+  const k = defaultK(run)
+  const value = (name: string, key: string, category?: string) =>
     category === undefined
       ? at(run.metrics, name, 'overall', key)
       : at(run.metrics, name, 'by_category', category, key)
   const categories = [
     ...new Set(names.flatMap((n) => keysOf(at(run.metrics, n, 'by_category')))),
   ].sort()
+  const metricKey = metric === 'mrr' ? 'mrr' : k === null ? null : `recall_at_${k}`
+  const recallTitle = `Recall@${k ?? MISSING}`
+  // n is per category; ablations should agree, and every distinct value is shown if not.
+  const nOf = (c: string) => [...new Set(names.map((n) => count(value(n, 'n', c))))].join(', ')
 
   return (
     <section aria-labelledby="retrieval-heading" className="space-y-4">
-      <h2 id="retrieval-heading" className="text-title font-semibold">
+      <h2 id="retrieval-heading" className="text-section">
         Retrieval ablations
       </h2>
       {names.length === 0 ? (
@@ -190,10 +264,10 @@ function RetrievalSection({ run }: { run: Run }) {
             <tbody>
               {names.map((name) => (
                 <tr key={name} className={tr}>
-                  <RowHead>{label(name)}</RowHead>
-                  <Td>{count(metric(name, 'n'))}</Td>
+                  <RowHead>{label(name, defaults)}</RowHead>
+                  <Td>{count(value(name, 'n'))}</Td>
                   {METRICS.map(([key]) => (
-                    <Td key={key}>{fmt(metric(name, key))}</Td>
+                    <Td key={key}>{fmt(value(name, key))}</Td>
                   ))}
                 </tr>
               ))}
@@ -205,25 +279,48 @@ function RetrievalSection({ run }: { run: Run }) {
             Recall@K, and one with fewer relevant chunks than K cannot reach full Precision@K.
             Compare ablations with each other, not with 1.0.
           </p>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-4">
             {METRICS.map(([key, title]) => (
               <MetricChart
                 key={key}
                 title={title}
-                data={names.map((n) => ({ name: n, value: num(metric(n, key)) }))}
+                data={names.map((n) => ({ name: n, value: num(value(n, key)) }))}
               />
             ))}
           </div>
-          <h3 className="font-medium">By category: Recall@5 and MRR</h3>
+          <p className="text-small text-muted">Each chart repeats a column of the table above.</p>
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h3 className="font-medium">By category</h3>
+            <div role="group" aria-label="Category metric" className="flex gap-1">
+              {(
+                [
+                  ['recall', recallTitle],
+                  ['mrr', 'MRR'],
+                ] as const
+              ).map(([m, title]) => (
+                <button
+                  key={m}
+                  type="button"
+                  aria-pressed={metric === m}
+                  onClick={() => onMetric(m)}
+                  className={`btn px-2.5 py-1 text-small ${metric === m ? 'bg-raised text-text' : 'text-muted'}`}
+                >
+                  {title}
+                </button>
+              ))}
+            </div>
+          </div>
           <Table label="By category">
+            <caption className="sr-only">
+              {metric === 'mrr' ? 'MRR' : recallTitle} by category and ablation
+            </caption>
             <thead>
               <tr className={tr}>
                 <Th>Category</Th>
+                <Th>n</Th>
                 {names.map((n) => (
-                  <Th key={n}>
-                    {label(n)}
-                    <span className="block text-small">R@5 · MRR · n</span>
-                  </Th>
+                  <Th key={n}>{label(n, defaults)}</Th>
                 ))}
               </tr>
             </thead>
@@ -231,11 +328,9 @@ function RetrievalSection({ run }: { run: Run }) {
               {categories.map((c) => (
                 <tr key={c} className={tr}>
                   <RowHead>{c}</RowHead>
+                  <Td>{nOf(c)}</Td>
                   {names.map((n) => (
-                    <Td key={n}>
-                      {fmt(metric(n, 'recall_at_5', c))} · {fmt(metric(n, 'mrr', c))} ·{' '}
-                      {count(metric(n, 'n', c))}
-                    </Td>
+                    <Td key={n}>{fmt(metricKey === null ? undefined : value(n, metricKey, c))}</Td>
                   ))}
                 </tr>
               ))}
@@ -272,7 +367,7 @@ function AnswerSection({ run }: { run: Run }) {
   const score = (key: string, title: string) => (
     <tr key={key} className={tr}>
       <RowHead>{title}</RowHead>
-      <Td>{fmt(at(m, key, 'value'))}</Td>
+      <Td>{judgeValue(at(m, key))}</Td>
       <Td>{count(at(m, key, 'n'))}</Td>
       <Td>{count(at(m, key, 'missing'))}</Td>
     </tr>
@@ -280,8 +375,8 @@ function AnswerSection({ run }: { run: Run }) {
 
   return (
     <section aria-labelledby="answer-heading" className="space-y-4">
-      <h2 id="answer-heading" className="text-title font-semibold">
-        Answers
+      <h2 id="answer-heading" className="text-section">
+        Answer quality
       </h2>
 
       <h3 className="font-medium">Refusals</h3>
@@ -371,6 +466,7 @@ function AnswerSection({ run }: { run: Run }) {
           </tr>
         </tbody>
       </Table>
+      {sameJudge(run) && <p className="text-small text-muted">{JUDGE_NOTE}</p>}
       {missingReasons.length > 0 && (
         <p className="text-small text-muted">
           Missing verdicts:{' '}
@@ -392,7 +488,7 @@ function LatencySection({ run }: { run: Run }) {
   const indexLabel = text(at(indexing, 'label')) ?? MISSING
   return (
     <section aria-labelledby="latency-heading" className="space-y-4">
-      <h2 id="latency-heading" className="text-title font-semibold">
+      <h2 id="latency-heading" className="text-section">
         Latency
       </h2>
       <Table label="Latency">
@@ -442,7 +538,7 @@ function Limits({ retrieval, answer }: { retrieval: Run | null; answer: Run | nu
   const threshold = fmt(at((answer ?? retrieval)?.config, 'defaults', 'abstain_score_threshold'), 2)
   return (
     <section aria-labelledby="limits-heading" className="space-y-2">
-      <h2 id="limits-heading" className="text-title font-semibold">
+      <h2 id="limits-heading" className="text-section">
         Limits
       </h2>
       <ul className="max-w-[70ch] list-disc space-y-1 pl-5">
@@ -463,16 +559,150 @@ function Limits({ retrieval, answer }: { retrieval: Run | null; answer: Run | nu
           , so differences of a few points are noise.
         </li>
         <li>Precision@K has a low ceiling, because most questions have few relevant chunks.</li>
-        <li>
-          The judge is the same Gemini model as the answering model
-          {answer?.llm_model ? ` (${answer.llm_model})` : ''}, so it can share its blind spots.
-        </li>
+        {answer && sameJudge(answer) && (
+          <li>
+            The judge is the same Gemini model as the answering model ({answer.llm_model}), so it
+            can share its blind spots.
+          </li>
+        )}
         <li>
           The abstention threshold rule (threshold <span className="data">{threshold}</span>) was
           changed after the golden scores had been seen once.
         </li>
       </ul>
     </section>
+  )
+}
+
+function Stat({ name, value, note }: { name: string; value: ReactNode; note?: ReactNode }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-small text-muted">{name}</dt>
+      <dd className="data text-section">{value}</dd>
+      {note && <dd className="text-caption text-muted">{note}</dd>}
+    </div>
+  )
+}
+
+function Unavailable({ kind, saved }: { kind: RunKind; saved: boolean }) {
+  return (
+    <p className="text-muted">
+      {saved ? 'Loading…' : `No ${kind === 'retrieval' ? 'retrieval' : 'answer'} runs saved yet.`}
+    </p>
+  )
+}
+
+/** One run's headline numbers, with the run's own environment, date and commit. */
+function ResultGroup({
+  title,
+  kind,
+  run,
+  saved,
+  failed,
+  children,
+}: {
+  title: string
+  kind: RunKind
+  run: Run | null
+  saved: boolean
+  failed: boolean
+  children: ReactNode
+}) {
+  const id = useId()
+  return (
+    <section
+      aria-labelledby={id}
+      className="min-w-0 rounded-lg border border-divider bg-surface p-4"
+    >
+      <div className="mb-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h2 id={id} className="text-section">
+          {title}
+        </h2>
+        {run && (
+          <p className="flex flex-wrap gap-x-2 text-small text-muted">
+            <span
+              className={`rounded-sm border px-1.5 ${run.environment === 'local' ? 'border-control text-text' : 'border-divider'}`}
+            >
+              {environment(run)}
+            </span>
+            <span className="data">{fmtDate(run.created_at)}</span>
+            <span className="data">
+              {short(run.git_sha, 7)}
+              {at(run.config, 'git_dirty') === true && (
+                <span className="text-danger"> uncommitted</span>
+              )}
+            </span>
+          </p>
+        )}
+      </div>
+      {run ? (
+        children
+      ) : failed && saved ? (
+        <p className="text-muted">Not loaded.</p>
+      ) : (
+        <Unavailable kind={kind} saved={saved} />
+      )}
+    </section>
+  )
+}
+
+function RetrievalHeadline({ run }: { run: Run }) {
+  const name = defaultAblation(run)
+  const k = defaultK(run)
+  const overall = (key: string | null) =>
+    name === null || key === null ? undefined : at(run.metrics, name, 'overall', key)
+  const note =
+    name === null ? 'default ablation not recorded' : `${label(name)}, n ${count(overall('n'))}`
+  return (
+    <dl className="grid grid-cols-2 gap-4">
+      <Stat
+        name={`Recall@${k ?? MISSING} at defaults`}
+        value={fmt(overall(k === null ? null : `recall_at_${k}`))}
+        note={note}
+      />
+      <Stat name="MRR at defaults" value={fmt(overall('mrr'))} note={note} />
+    </dl>
+  )
+}
+
+function AnswerHeadline({ run }: { run: Run }) {
+  const m = run.metrics
+  const answerable = at(m, 'counts', 'answerable')
+  const unanswerable = at(m, 'counts', 'unanswerable')
+  return (
+    <>
+      <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+        <Stat
+          name="Correct answers"
+          value={ratio(at(m, 'correctness', 'levels', 'correct'), answerable)}
+          note="the rest: see Answers"
+        />
+        <Stat
+          name="Correct refusals"
+          value={ratio(at(m, 'refusals', 'kinds', 'correct_refusal'), unanswerable)}
+        />
+        <Stat
+          name="Wrong refusals"
+          value={ratio(at(m, 'refusals', 'kinds', 'wrong_refusal'), answerable)}
+        />
+        <Stat
+          name="Faithfulness"
+          value={judgeValue(at(m, 'faithfulness'))}
+          note={scored(at(m, 'faithfulness'))}
+        />
+        <Stat
+          name="Citation accuracy"
+          value={judgeValue(at(m, 'citation_accuracy'))}
+          note={scored(at(m, 'citation_accuracy'))}
+        />
+        <Stat
+          name="End to end, P50"
+          value={withUnit(fmt(at(m, 'latency', 'end_to_end', 'p50'), 0), 'ms')}
+          note={text(at(m, 'latency', 'end_to_end_label')) ?? MISSING}
+        />
+      </dl>
+      {sameJudge(run) && <p className="mt-3 text-caption text-muted">{JUDGE_NOTE}</p>}
+    </>
   )
 }
 
@@ -526,6 +756,28 @@ export function EvaluationPage() {
     answer: null,
   })
   const [runs, setRuns] = useState<Record<RunKind, Run | null>>({ retrieval: null, answer: null })
+  const [tab, setTab] = useState<Tab>('retrieval')
+  const [metric, setMetric] = useState<CategoryMetric>('recall')
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([])
+  const baseId = useId()
+
+  function onTabKey(event: KeyboardEvent<HTMLButtonElement>) {
+    const i = TABS.findIndex(([t]) => t === tab)
+    const next =
+      event.key === 'ArrowRight'
+        ? (i + 1) % TABS.length
+        : event.key === 'ArrowLeft'
+          ? (i - 1 + TABS.length) % TABS.length
+          : event.key === 'Home'
+            ? 0
+            : event.key === 'End'
+              ? TABS.length - 1
+              : null
+    if (next === null) return
+    event.preventDefault()
+    setTab(TABS[next][0])
+    tabRefs.current[next]?.focus()
+  }
 
   useEffect(() => {
     const controller = new AbortController()
@@ -571,7 +823,7 @@ export function EvaluationPage() {
   const mismatch = retrieval && answer && retrieval.dataset_version !== answer.dataset_version
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <PageHeader title="Evaluation" />
       {error && (
         <p role="alert" className="text-danger">
@@ -592,7 +844,7 @@ export function EvaluationPage() {
       )}
       {lists && !empty && (
         <>
-          <div className="flex flex-wrap gap-6">
+          <div className="flex flex-wrap gap-x-6 gap-y-3">
             <Picker
               kind="retrieval"
               runs={lists.retrieval}
@@ -617,12 +869,101 @@ export function EvaluationPage() {
               </span>
             </p>
           )}
-          {retrieval && <RunHeader run={retrieval} title="Retrieval run" />}
-          {answer && <RunHeader run={answer} title="Answer run" />}
-          {retrieval && <RetrievalSection run={retrieval} />}
-          {answer && <AnswerSection run={answer} />}
-          {answer && <LatencySection run={answer} />}
-          {(retrieval || answer) && <Limits retrieval={retrieval} answer={answer} />}
+          <div className="grid gap-4 lg:grid-cols-[2fr_5fr]">
+            <ResultGroup
+              title="Retrieval"
+              kind="retrieval"
+              run={retrieval}
+              saved={lists.retrieval.length > 0}
+              failed={error !== null}
+            >
+              {retrieval && <RetrievalHeadline run={retrieval} />}
+            </ResultGroup>
+            <ResultGroup
+              title="Answers"
+              kind="answer"
+              run={answer}
+              saved={lists.answer.length > 0}
+              failed={error !== null}
+            >
+              {answer && <AnswerHeadline run={answer} />}
+            </ResultGroup>
+          </div>
+
+          <div>
+            <div
+              role="tablist"
+              aria-label="Evaluation details"
+              className="flex gap-1 overflow-x-auto border-b border-divider"
+            >
+              {TABS.map(([t, title], i) => (
+                <button
+                  key={t}
+                  ref={(el) => {
+                    tabRefs.current[i] = el
+                  }}
+                  id={`${baseId}-tab-${t}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === t}
+                  aria-controls={`${baseId}-panel-${t}`}
+                  tabIndex={tab === t ? 0 : -1}
+                  onClick={() => setTab(t)}
+                  onKeyDown={onTabKey}
+                  className={`-mb-px shrink-0 rounded-t-md border-b-2 px-3 py-2 whitespace-nowrap ${
+                    tab === t
+                      ? 'border-accent font-medium text-text'
+                      : 'border-transparent text-muted hover:text-text'
+                  }`}
+                >
+                  {title}
+                </button>
+              ))}
+            </div>
+            {/* Only the active panel is mounted; the picked runs and the metric live above it. */}
+            <div
+              role="tabpanel"
+              id={`${baseId}-panel-${tab}`}
+              aria-labelledby={`${baseId}-tab-${tab}`}
+              tabIndex={0}
+              className="space-y-8 pt-6"
+            >
+              {tab === 'retrieval' &&
+                (retrieval ? (
+                  <RetrievalSection run={retrieval} metric={metric} onMetric={setMetric} />
+                ) : (
+                  <Unavailable kind="retrieval" saved={lists.retrieval.length > 0} />
+                ))}
+              {tab === 'answers' &&
+                (answer ? (
+                  <AnswerSection run={answer} />
+                ) : (
+                  <Unavailable kind="answer" saved={lists.answer.length > 0} />
+                ))}
+              {tab === 'latency' &&
+                (answer ? (
+                  <LatencySection run={answer} />
+                ) : (
+                  <Unavailable kind="answer" saved={lists.answer.length > 0} />
+                ))}
+              {tab === 'method' && (
+                <>
+                  {retrieval && <RunHeader run={retrieval} title="Retrieval run" />}
+                  {answer && <RunHeader run={answer} title="Answer run" />}
+                  {(retrieval || answer) && <Limits retrieval={retrieval} answer={answer} />}
+                  <section aria-labelledby="cli-heading" className="space-y-2">
+                    <h2 id="cli-heading" className="text-section">
+                      Creating runs
+                    </h2>
+                    <p className="text-muted">From the backend folder, with the eval CLI:</p>
+                    <pre className="data overflow-x-auto rounded-md bg-surface p-3">
+                      {CLI_COMMANDS}
+                    </pre>
+                  </section>
+                </>
+              )}
+            </div>
+          </div>
         </>
       )}
     </div>

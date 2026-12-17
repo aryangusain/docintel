@@ -23,6 +23,8 @@ const row = (base: number) => ({
   mrr: base + 0.05,
 })
 
+const DEFAULTS = { abstain_score_threshold: -7.25, final_context_chunks: 5, use_dedup: true }
+
 function retrievalRun(id = 'r1', patch: Record<string, unknown> = {}) {
   return {
     id,
@@ -39,7 +41,9 @@ function retrievalRun(id = 'r1', patch: Record<string, unknown> = {}) {
       git_dirty: true,
       embedding_model: 'embed-model',
       reranker_model: 'rerank-model',
-      defaults: { abstain_score_threshold: -7.25 },
+      defaults: DEFAULTS,
+      // What run_eval saves: each ablation's full config; +dedup equals the defaults.
+      ablations: { dense: { ...DEFAULTS, use_dedup: false }, '+dedup': { ...DEFAULTS } },
     },
     metrics: {
       '+dedup': { overall: row(0.413), by_category: { tables_numbers: row(0.271) } },
@@ -66,7 +70,8 @@ function answerRun(id = 'a1', patch: Record<string, unknown> = {}) {
       git_dirty: false,
       embedding_model: 'embed-model',
       reranker_model: 'rerank-model',
-      defaults: { abstain_score_threshold: -7.25 },
+      defaults: DEFAULTS,
+      judge_model: 'answer-model-x',
     },
     metrics: {
       counts: { questions: 47, answerable: 39, unanswerable: 8 },
@@ -152,6 +157,7 @@ function renderPage() {
 }
 
 const table = (name: string) => screen.findByRole('table', { name })
+const openTab = async (name: string) => fireEvent.click(await screen.findByRole('tab', { name }))
 const rowOf = async (tableName: string, rowName: string | RegExp) =>
   within(await table(tableName)).getByRole('row', { name: rowName })
 
@@ -175,6 +181,7 @@ describe('evaluation dashboard', () => {
 
   it('shows each run header from the run', async () => {
     renderPage()
+    await openTab('Method and limits')
     await screen.findByText('Retrieval run', { selector: 'p' })
     const [retrieval, answer] = screen
       .getAllByText(/^(Retrieval|Answer) run$/, { selector: 'p' })
@@ -201,13 +208,19 @@ describe('evaluation dashboard', () => {
       '+ Dedup (defaults)310.4130.5130.6130.4230.4330.4430.463',
     ])
     expect(screen.getByText(/cannot both reach 1\.0 at every K/)).toBeInTheDocument()
+    // One metric at a time, n once per row: the same values the combined cells showed.
     expect(await rowOf('By category', /tables_numbers/)).toHaveTextContent(
-      'tables_numbers0.322 · 0.172 · 310.471 · 0.321 · 31',
+      'tables_numbers310.3220.471',
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'MRR' }))
+    expect(await rowOf('By category', /tables_numbers/)).toHaveTextContent(
+      'tables_numbers310.1720.321',
     )
   })
 
   it('shows refusals with their denominators and layers', async () => {
     renderPage()
+    await openTab('Answers')
     expect(await rowOf('Refusals', /^Correct refusals/)).toHaveTextContent(
       'Correct refusals7 / 8043',
     )
@@ -220,6 +233,7 @@ describe('evaluation dashboard', () => {
 
   it('shows correctness out of all answerable questions, refusals included', async () => {
     renderPage()
+    await openTab('Answers')
     const rows = within(await table('Correctness'))
       .getAllByRole('row')
       .slice(1)
@@ -238,6 +252,7 @@ describe('evaluation dashboard', () => {
 
   it('shows latency with the run label, and indexing throughput', async () => {
     renderPage()
+    await openTab('Latency')
     expect(await rowOf('Latency', /^Embed/)).toHaveTextContent('Embed111947')
     expect(await rowOf('Latency', /^End to end/)).toHaveTextContent(
       'End to endlabel from the run1234234536',
@@ -251,6 +266,7 @@ describe('evaluation dashboard', () => {
 
   it('states the limits with counts from the run', async () => {
     renderPage()
+    await openTab('Method and limits')
     const limits = await screen.findByRole('region', { name: 'Limits' })
     expect(limits).toHaveTextContent('Only 47 questions (39 answerable), so differences')
     expect(limits).toHaveTextContent('Precision@K has a low ceiling')
@@ -269,6 +285,7 @@ describe('evaluation dashboard', () => {
 
   it('shows no warning when the datasets match', async () => {
     renderPage()
+    await openTab('Answers')
     await table('Correctness')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
@@ -293,16 +310,19 @@ describe('evaluation dashboard', () => {
     expect(await rowOf('Ablations', /^Dense/)).toHaveTextContent(
       'Dense31missing0.2110.3110.1210.1310.141missing',
     )
+    await openTab('Answers')
     expect(await rowOf('Refusals', /^Correct refusals/)).toHaveTextContent(
       'missing / missingmissingmissingmissing',
     )
     expect(await rowOf('Correctness', /^Correct/)).toHaveTextContent('Correct21 / missing')
     expect(await rowOf('Correctness', /^Not judged/)).toHaveTextContent('missing / missing')
     expect(await rowOf('Judge scores', /^Faithfulness/)).toHaveTextContent('missing033')
+    await openTab('Latency')
     expect(await rowOf('Latency', /^End to end/)).toHaveTextContent(
       'End to endmissingmissingmissingmissing',
     )
     expect(screen.getByText('Not measured: RuntimeError')).toBeInTheDocument()
+    await openTab('Method and limits')
     expect(screen.getByRole('region', { name: 'Limits' })).toHaveTextContent(
       'Only 47 questions (missing answerable)',
     )
@@ -314,6 +334,7 @@ describe('evaluation dashboard', () => {
     renderPage()
     expect(await screen.findByText('Metrics: missing')).toBeInTheDocument()
     expect(screen.getByText('Answer run: no completed answer runs.')).toBeInTheDocument()
+    await openTab('Method and limits')
     expect(screen.getByRole('region', { name: 'Limits' })).toHaveTextContent(
       'Only 31 answerable questions',
     )
@@ -324,6 +345,7 @@ describe('evaluation dashboard', () => {
     runs.r1 = retrievalRun('r1', { question_count: 29 })
     renderPage()
     expect(await screen.findByRole('alert')).toHaveTextContent('Evaluation run not found.')
+    await openTab('Method and limits')
     fireEvent.change(screen.getByLabelText('Retrieval run'), { target: { value: 'r1' } })
     await waitFor(() =>
       expect(screen.getByText('Retrieval run', { selector: 'p' }).parentElement).toHaveTextContent(
@@ -332,5 +354,315 @@ describe('evaluation dashboard', () => {
     )
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(screen.queryByText('Evaluation run not found.')).not.toBeInTheDocument()
+  })
+
+  describe('headline results', () => {
+    const group = (name: string) => screen.findByRole('region', { name })
+    const stat = (region: HTMLElement, name: string) =>
+      within(region).getByText(name, { selector: 'dt' }).parentElement!
+
+    it('shows every headline number from the saved runs, counts as counts', async () => {
+      renderPage()
+      const retrieval = await group('Retrieval')
+      await waitFor(() => expect(retrieval).toHaveTextContent('Recall@5 at defaults'))
+      // +dedup is row(0.413): recall_at_5 0.613, mrr 0.463, n 31.
+      expect(stat(retrieval, 'Recall@5 at defaults')).toHaveTextContent(
+        'Recall@5 at defaults0.613+ Dedup, n 31',
+      )
+      expect(stat(retrieval, 'MRR at defaults')).toHaveTextContent('MRR at defaults0.463')
+      const answers = await group('Answers')
+      await waitFor(() => expect(answers).toHaveTextContent('Correct answers'))
+      expect(stat(answers, 'Correct answers')).toHaveTextContent('21 / 39')
+      expect(stat(answers, 'Correct refusals')).toHaveTextContent('7 / 8')
+      expect(stat(answers, 'Wrong refusals')).toHaveTextContent('3 / 39')
+      expect(stat(answers, 'Faithfulness')).toHaveTextContent('Faithfulness0.87633 answers scored')
+      expect(stat(answers, 'Citation accuracy')).toHaveTextContent(
+        'Citation accuracy0.65432 answers scored',
+      )
+      expect(stat(answers, 'End to end, P50')).toHaveTextContent(
+        'End to end, P501234 mslabel from the run',
+      )
+      expect(answers).toHaveTextContent('same model wrote and judged')
+      expect(screen.getByRole('main').textContent).not.toMatch(/%/)
+    })
+
+    it('takes K and the default ablation from the run, never a constant', async () => {
+      const defaults = { ...DEFAULTS, final_context_chunks: 3, use_dedup: false }
+      runs.r1 = retrievalRun('r1', {
+        config: {
+          defaults,
+          ablations: { dense: { ...defaults }, '+dedup': { ...defaults, use_dedup: true } },
+        },
+      })
+      renderPage()
+      const retrieval = await group('Retrieval')
+      // dense is row(0.111): recall_at_3 0.211, mrr 0.161.
+      await waitFor(() =>
+        expect(stat(retrieval, 'Recall@3 at defaults')).toHaveTextContent('0.211Dense, n 31'),
+      )
+      expect(stat(retrieval, 'MRR at defaults')).toHaveTextContent('0.161')
+      expect(await rowOf('Ablations', /^Dense/)).toHaveTextContent('Dense (defaults)')
+      expect(await rowOf('Ablations', /^\+ Dedup/)).not.toHaveTextContent('defaults')
+      expect(screen.getByRole('button', { name: 'Recall@3' })).toBeInTheDocument()
+    })
+
+    it('says missing when the run does not record its defaults', async () => {
+      runs.r1 = retrievalRun('r1', { config: {} })
+      renderPage()
+      const retrieval = await group('Retrieval')
+      await waitFor(() => expect(retrieval).toHaveTextContent('default ablation not recorded'))
+      expect(stat(retrieval, 'Recall@missing at defaults')).toHaveTextContent('missing')
+      expect(stat(retrieval, 'MRR at defaults')).toHaveTextContent('missing')
+      expect(await rowOf('Ablations', /^\+ Dedup/)).not.toHaveTextContent('defaults')
+    })
+
+    it("labels each group with its own run's environment, date and commit", async () => {
+      renderPage()
+      const retrieval = await group('Retrieval')
+      const answers = await group('Answers')
+      await waitFor(() => expect(answers).toHaveTextContent('EC2'))
+      expect(retrieval).toHaveTextContent('Local, not official')
+      expect(retrieval).toHaveTextContent('2026-12-15 10:20 UTC')
+      expect(retrieval).toHaveTextContent('abcdef1 uncommitted')
+      expect(retrieval).not.toHaveTextContent('EC2')
+      expect(answers).not.toHaveTextContent('Local')
+      expect(answers).toHaveTextContent('2026-12-16 08:00 UTC')
+      expect(answers).toHaveTextContent('fedcba9')
+      expect(answers).not.toHaveTextContent('uncommitted')
+    })
+
+    it('never calls an unknown environment local or EC2', async () => {
+      runs.r1 = retrievalRun('r1', { environment: 'staging' })
+      renderPage()
+      const retrieval = await group('Retrieval')
+      await waitFor(() => expect(retrieval).toHaveTextContent('Recall@5 at defaults'))
+      expect(retrieval).not.toHaveTextContent('Local')
+      expect(retrieval).not.toHaveTextContent('EC2')
+      expect(await group('Answers')).toHaveTextContent('EC2')
+    })
+
+    it('swaps the labels when the answer run is the local one', async () => {
+      runs.r1 = retrievalRun('r1', { environment: 'ec2' })
+      runs.a1 = answerRun('a1', { environment: 'local' })
+      renderPage()
+      const retrieval = await group('Retrieval')
+      const answers = await group('Answers')
+      await waitFor(() => expect(answers).toHaveTextContent('Local, not official'))
+      expect(retrieval).toHaveTextContent('EC2')
+      expect(retrieval).not.toHaveTextContent('Local')
+    })
+
+    it('keeps the labels and the dataset alert visible on every tab', async () => {
+      runs.a1 = answerRun('a1', { dataset_version: 'cccc3333dddd4444' })
+      renderPage()
+      await screen.findByRole('alert')
+      for (const name of ['Retrieval', 'Answers', 'Latency', 'Method and limits']) {
+        await openTab(name)
+        expect(screen.getByRole('alert')).toHaveTextContent('different golden datasets')
+        expect(await group('Retrieval')).toHaveTextContent('Local, not official')
+        expect(await group('Answers')).toHaveTextContent('EC2')
+      }
+    })
+
+    it('keeps decimals as they are: 0.990 is never 99%', async () => {
+      runs.a1 = answerRun('a1', {
+        metrics: { ...answerRun().metrics, faithfulness: { value: 0.99, n: 30, missing: 0 } },
+      })
+      renderPage()
+      const answers = await group('Answers')
+      await waitFor(() => expect(stat(answers, 'Faithfulness')).toHaveTextContent('0.990'))
+      expect(answers).not.toHaveTextContent('99%')
+    })
+
+    it('keeps missing, not applicable and a real 0 apart', async () => {
+      const metrics = { ...answerRun().metrics } as Record<string, unknown>
+      metrics.faithfulness = { value: null, n: 0, missing: 0 } // nothing needed judging
+      metrics.citation_accuracy = { value: 0, n: 5, missing: 0 } // a real 0
+      runs.a1 = answerRun('a1', { metrics })
+      renderPage()
+      const answers = await group('Answers')
+      await waitFor(() =>
+        expect(stat(answers, 'Faithfulness')).toHaveTextContent('not applicable0 answers scored'),
+      )
+      expect(stat(answers, 'Citation accuracy')).toHaveTextContent('0.0005 answers scored')
+      await openTab('Answers')
+      expect(await rowOf('Judge scores', /^Faithfulness/)).toHaveTextContent('not applicable00')
+      expect(await rowOf('Judge scores', /^Citation accuracy/)).toHaveTextContent('0.00050')
+    })
+
+    it('never shows a score for a run with no verdicts', async () => {
+      const metrics = { ...answerRun().metrics } as Record<string, unknown>
+      metrics.faithfulness = { value: 0.5, n: 0, missing: 33 } // inconsistent: no verdicts
+      delete metrics.citation_accuracy
+      runs.a1 = answerRun('a1', { metrics })
+      renderPage()
+      const answers = await group('Answers')
+      await waitFor(() =>
+        expect(stat(answers, 'Faithfulness')).toHaveTextContent('missing0 answers scored'),
+      )
+      expect(stat(answers, 'Citation accuracy')).toHaveTextContent('missinganswers scored: missing')
+      expect(answers).not.toHaveTextContent('0.500')
+    })
+
+    it('shows the same-model note only when the run says the judge is the answering model', async () => {
+      runs.a1 = answerRun('a1', { config: { ...answerRun().config, judge_model: undefined } })
+      renderPage()
+      const answers = await group('Answers')
+      await waitFor(() => expect(answers).toHaveTextContent('Correct answers'))
+      expect(screen.queryByText(/same model wrote and judged/)).not.toBeInTheDocument()
+      await openTab('Answers')
+      expect(screen.queryByText(/same model wrote and judged/)).not.toBeInTheDocument()
+      await openTab('Method and limits')
+      expect(screen.getByRole('region', { name: 'Limits' })).not.toHaveTextContent(/judge/)
+    })
+
+    it('hides the note when the run names a different judge model', async () => {
+      runs.a1 = answerRun('a1', { config: { ...answerRun().config, judge_model: 'other-model' } })
+      renderPage()
+      const answers = await group('Answers')
+      await waitFor(() => expect(answers).toHaveTextContent('Correct answers'))
+      expect(screen.queryByText(/same model wrote and judged/)).not.toBeInTheDocument()
+    })
+  })
+
+  it('explains the correct-answer count fully in the Answers tab', async () => {
+    renderPage()
+    await openTab('Answers')
+    const rows = within(await table('Correctness'))
+      .getAllByRole('row')
+      .slice(1)
+    // 21 + 9 + 4 + 3 + 1 + 1 = 39, the answerable total.
+    const sum = rows.reduce((a, r) => a + Number(/(\d+) \//.exec(r.textContent ?? '')![1]), 0)
+    expect(sum).toBe(39)
+  })
+
+  describe('states', () => {
+    it('says it is loading before the run lists arrive', async () => {
+      let release!: () => void
+      const pending = new Promise<void>((resolve) => (release = resolve))
+      const original = fetchMock.getMockImplementation()!
+      fetchMock.mockImplementation(async (input, init) => {
+        await pending
+        return original(input, init)
+      })
+      renderPage()
+      const main = await screen.findByRole('main')
+      expect(await within(main).findByText('Loading…')).toHaveAttribute('role', 'status')
+      expect(screen.queryByRole('tab')).not.toBeInTheDocument()
+      release()
+      expect(await screen.findByRole('tab', { name: 'Retrieval' })).toBeInTheDocument()
+    })
+
+    it('shows a failed request and no numbers', async () => {
+      fetchMock.mockImplementation(async () => jsonResponse({ detail: 'Server error.' }, 500))
+      renderPage()
+      expect(await screen.findByRole('alert')).toBeInTheDocument()
+      expect(screen.queryByRole('tab')).not.toBeInTheDocument()
+      expect(screen.queryByText('Loading…')).not.toBeInTheDocument()
+      expect(screen.getByRole('main').textContent).not.toMatch(/\d/)
+    })
+
+    it('works with only retrieval runs saved', async () => {
+      lists.answer = []
+      renderPage()
+      const answers = await screen.findByRole('region', { name: 'Answers' })
+      expect(answers).toHaveTextContent('No answer runs saved yet.')
+      expect(answers.textContent).not.toMatch(/\d/)
+      expect(await table('Ablations')).toBeInTheDocument()
+      expect(screen.getByRole('region', { name: 'Retrieval' })).toHaveTextContent(
+        'Recall@5 at defaults0.613',
+      )
+      await openTab('Answers')
+      expect(screen.getByRole('tabpanel')).toHaveTextContent('No answer runs saved yet.')
+      await openTab('Latency')
+      expect(screen.getByRole('tabpanel')).toHaveTextContent('No answer runs saved yet.')
+    })
+
+    it('works with only answer runs saved', async () => {
+      lists.retrieval = []
+      renderPage()
+      const retrieval = await screen.findByRole('region', { name: 'Retrieval' })
+      expect(retrieval).toHaveTextContent('No retrieval runs saved yet.')
+      expect(screen.getByRole('tabpanel')).toHaveTextContent('No retrieval runs saved yet.')
+      await waitFor(() =>
+        expect(screen.getByRole('region', { name: 'Answers' })).toHaveTextContent('21 / 39'),
+      )
+    })
+  })
+
+  describe('tabs and the metric switch', () => {
+    it('mounts only the active panel and moves with the arrow keys', async () => {
+      renderPage()
+      const first = await screen.findByRole('tab', { name: 'Retrieval' })
+      expect(first).toHaveAttribute('aria-selected', 'true')
+      expect(screen.getAllByRole('tabpanel')).toHaveLength(1)
+      await table('Ablations')
+      expect(screen.queryByRole('table', { name: 'Correctness' })).not.toBeInTheDocument()
+      first.focus()
+      fireEvent.keyDown(first, { key: 'ArrowRight' })
+      const answers = screen.getByRole('tab', { name: 'Answers' })
+      expect(answers).toHaveFocus()
+      expect(answers).toHaveAttribute('aria-selected', 'true')
+      expect(answers).toHaveAttribute('tabindex', '0')
+      expect(first).toHaveAttribute('tabindex', '-1')
+      expect(screen.queryByRole('table', { name: 'Ablations' })).not.toBeInTheDocument()
+      fireEvent.keyDown(answers, { key: 'End' })
+      expect(screen.getByRole('tab', { name: 'Method and limits' })).toHaveFocus()
+      fireEvent.keyDown(screen.getByRole('tab', { name: 'Method and limits' }), {
+        key: 'ArrowRight',
+      })
+      expect(first).toHaveFocus() // wraps
+    })
+
+    it('changes only the category table when the metric changes', async () => {
+      renderPage()
+      const ablations = await table('Ablations')
+      await waitFor(() =>
+        expect(screen.getByRole('region', { name: 'Answers' })).toHaveTextContent('21 / 39'),
+      )
+      const before = ablations.textContent
+      const headline = screen.getByRole('region', { name: 'Retrieval' }).textContent
+      const recall = screen.getByRole('button', { name: 'Recall@5' })
+      const mrr = screen.getByRole('button', { name: 'MRR' })
+      expect(recall).toHaveAttribute('aria-pressed', 'true')
+      fireEvent.click(mrr)
+      expect(mrr).toHaveAttribute('aria-pressed', 'true')
+      expect(recall).toHaveAttribute('aria-pressed', 'false')
+      expect(screen.getByRole('table', { name: 'Ablations' }).textContent).toBe(before)
+      expect(screen.getByRole('region', { name: 'Retrieval' }).textContent).toBe(headline)
+      expect(await rowOf('By category', /tables_numbers/)).toHaveTextContent('0.1720.321')
+    })
+
+    it('keeps the picked runs and the metric across tab changes', async () => {
+      lists.retrieval = [retrievalRun(), retrievalRun('r2')]
+      runs.r2 = retrievalRun('r2', { question_count: 29, git_sha: '2222222abc' })
+      renderPage()
+      await table('Ablations')
+      fireEvent.change(screen.getByLabelText('Retrieval run'), { target: { value: 'r2' } })
+      await waitFor(() =>
+        expect(screen.getByRole('region', { name: 'Retrieval' })).toHaveTextContent('2222222'),
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'MRR' }))
+      await openTab('Answers')
+      await openTab('Method and limits')
+      expect(screen.getByText('Retrieval run', { selector: 'p' }).parentElement).toHaveTextContent(
+        'Answerable questions29',
+      )
+      await openTab('Retrieval')
+      expect(screen.getByLabelText('Retrieval run')).toHaveValue('r2')
+      expect(screen.getByRole('button', { name: 'MRR' })).toHaveAttribute('aria-pressed', 'true')
+      expect(await rowOf('By category', /tables_numbers/)).toHaveTextContent('0.1720.321')
+    })
+
+    it('shows every distinct n when ablations disagree on a category', async () => {
+      const run = retrievalRun()
+      ;(run.metrics.dense.by_category as Record<string, unknown>).tables_numbers = {
+        ...row(0.122),
+        n: 30,
+      }
+      runs.r1 = run
+      renderPage()
+      expect(await rowOf('By category', /tables_numbers/)).toHaveTextContent('tables_numbers30, 31')
+    })
   })
 })
