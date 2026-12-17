@@ -41,7 +41,7 @@ const FEATURES: [LucideIcon, string, string][] = [
   [
     Quote,
     'Citations you can check',
-    'Citations are built from the retrieved passages, not written by the model, and each one opens its source. If nothing relevant is found, it is told to say so instead of guessing.',
+    'Citations are built from the retrieved passages, not written by the model, and each one opens its source. If nothing relevant is found, the model is told to say so instead of guessing.',
   ],
   [
     FlaskConical,
@@ -89,27 +89,40 @@ function Actions({ where }: { where: 'header' | 'hero' }) {
 }
 
 const INNER = 'mx-auto max-w-6xl px-4 sm:px-8'
-const H2 = 'text-[1.75rem] leading-[2.125rem] font-semibold tracking-[-0.03125rem]'
 
-/** A full-width band: the background runs edge to edge, the content stays in the page column. */
+/**
+ * A landing section. The background (if any) runs edge to edge; the content stays in the page
+ * column. Split: from lg, the heading takes the left third and the content the rest.
+ */
 function Band({
   id,
   title,
-  raised,
+  className = '',
+  split = false,
+  divided = false,
   children,
 }: {
   id: string
   title: string
-  raised?: boolean
+  className?: string
+  split?: boolean
+  /** A divider above the section, inside the content width */
+  divided?: boolean
   children: ReactNode
 }) {
   return (
-    <section aria-labelledby={`${id}-heading`} className={raised ? 'bg-raised' : ''}>
-      <div className={`${INNER} py-16 lg:py-24`}>
-        <h2 id={`${id}-heading`} className={H2}>
-          {title}
-        </h2>
-        <div className="mt-10">{children}</div>
+    <section aria-labelledby={`${id}-heading`} className={className}>
+      <div className={INNER}>
+        <div
+          className={`py-12 lg:py-18 ${divided ? 'border-t border-divider' : ''} ${
+            split ? 'lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] lg:gap-12' : ''
+          }`}
+        >
+          <h2 id={`${id}-heading`} className="text-heading">
+            {title}
+          </h2>
+          <div className={split ? 'mt-8 lg:mt-0' : 'mt-8'}>{children}</div>
+        </div>
       </div>
     </section>
   )
@@ -131,7 +144,7 @@ export function LandingPage() {
     <div className="min-h-screen">
       <title>DocIntel: ask your documents, check every answer</title>
       <header className={`${INNER} flex items-center justify-between gap-3 py-4`}>
-        <Wordmark inset={false} />
+        <Wordmark inset={false} size="lg" />
         <nav aria-label="Account">
           <Actions where="header" />
         </nav>
@@ -139,11 +152,13 @@ export function LandingPage() {
 
       <main>
         <section
-          className={`${INNER} grid items-center gap-10 pt-8 pb-16 lg:grid-cols-[minmax(0,1fr)_minmax(0,36rem)] lg:gap-16 lg:pt-6 lg:pb-24`}
+          className={`${INNER} grid items-center gap-10 pt-8 pb-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,36rem)] lg:gap-16 lg:pt-6 lg:pb-18`}
         >
           <div className="max-w-xl">
-            <h1 className="text-[2.125rem] leading-[2.5rem] font-semibold tracking-[-0.05rem] text-balance sm:text-[3rem] sm:leading-[3.25rem] sm:tracking-[-0.075rem]">
-              Ask your documents. Check every answer.
+            {/* Exactly two lines from xl; it wraps naturally on narrower screens. */}
+            <h1 className="text-display-sm text-balance sm:text-display">
+              <span className="xl:block xl:whitespace-nowrap">Ask your documents.</span>{' '}
+              <span className="xl:block xl:whitespace-nowrap">Check every answer.</span>
             </h1>
             <p className="mt-5 text-reading text-muted sm:text-lg sm:leading-[1.7]">
               Upload PDF, Word or text files and ask questions in plain language. Every citation
@@ -156,7 +171,7 @@ export function LandingPage() {
           <ExampleAnswer />
         </section>
 
-        <Band id="how" title="How it works" raised>
+        <Band id="how" title="How it works" className="border-y border-divider bg-surface">
           <ol className="grid gap-10 sm:grid-cols-3">
             {STEPS.map(([Icon, title, text]) => (
               <li key={title}>
@@ -166,8 +181,8 @@ export function LandingPage() {
           </ol>
         </Band>
 
-        <Band id="features" title="Built to be checked">
-          <ul className="grid gap-x-16 gap-y-10 md:grid-cols-2">
+        <Band id="features" title="Built to be checked" split>
+          <ul className="grid gap-x-12 gap-y-10 md:grid-cols-2">
             {FEATURES.map(([Icon, title, text]) => (
               <li key={title}>
                 <IconItem Icon={Icon} title={title} text={text} />
@@ -176,15 +191,11 @@ export function LandingPage() {
           </ul>
         </Band>
 
-        <Band id="know" title="Good to know" raised>
+        <Band id="know" title="Good to know" split divided>
           <div className="max-w-2xl space-y-4 text-reading">
             <ul className="list-disc space-y-2 pl-6 marker:text-muted">
-              <li>
-                PDF, DOCX and TXT files up to <span className="data">{MAX_FILE_MB} MB</span>.
-              </li>
-              <li>
-                PDFs up to <span className="data">{MAX_PDF_PAGES}</span> pages.
-              </li>
+              <li>PDF, DOCX and TXT files up to {MAX_FILE_MB} MB.</li>
+              <li>PDFs up to {MAX_PDF_PAGES} pages.</li>
               <li>No scanned documents: the text must be selectable.</li>
             </ul>
             <p className="text-muted">

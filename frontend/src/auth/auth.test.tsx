@@ -132,6 +132,12 @@ describe('login page', () => {
     expect(password).toHaveValue('secret123')
   })
 
+  it('links the logo to the landing page', async () => {
+    renderApp('/login')
+    await screen.findByRole('heading', { name: 'Log in' })
+    expect(screen.getByRole('link', { name: 'DocIntel' })).toHaveAttribute('href', '/')
+  })
+
   it('hides the password again when switching between log in and sign up', async () => {
     renderApp('/login')
     await screen.findByRole('heading', { name: 'Log in' })
@@ -156,6 +162,8 @@ describe('login page', () => {
     expect(pending).toBeDisabled()
     expect(screen.getByLabelText('Email')).toBeDisabled()
     expect(screen.getByLabelText('Password')).toBeDisabled()
+    // Switching mode mid-request would show the result under the wrong heading.
+    expect(screen.getByRole('button', { name: 'Create an account' })).toBeDisabled()
     await act(async () =>
       finish({ data: { session: null }, error: { message: 'Invalid login credentials' } }),
     )
@@ -164,6 +172,7 @@ describe('login page', () => {
     expect(alert).toHaveFocus()
     expect(screen.getByLabelText('Password')).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Log in' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Create an account' })).toBeEnabled()
   })
 
   it('keeps the network error wording and focuses it', async () => {

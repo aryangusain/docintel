@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { CircleAlert, Eye, EyeOff, LoaderCircle } from 'lucide-react'
-import { useLocation, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { ExampleAnswer } from '../components/ExampleAnswer'
 import { Wordmark } from '../components/Wordmark'
 import { supabase } from '../lib/supabase'
@@ -114,13 +114,13 @@ export function LoginPage() {
     <div className="grid min-h-dvh lg:grid-cols-2">
       <main className="flex flex-col px-6 py-5 sm:px-12">
         <header>
-          <Wordmark inset={false} />
+          <Link to="/" className="inline-flex rounded-sm">
+            <Wordmark inset={false} size="lg" />
+          </Link>
         </header>
         <div className="flex flex-1 flex-col py-12 sm:justify-center">
           <div className="w-full max-w-sm">
-            <h1 className="text-[1.75rem] leading-[2.125rem] font-semibold tracking-[-0.03125rem]">
-              {isLogin ? 'Log in' : 'Create an account'}
-            </h1>
+            <h1 className="text-heading">{isLogin ? 'Log in' : 'Create an account'}</h1>
             <p className="mt-2 text-muted">
               {isLogin
                 ? 'Log in to ask questions about your documents and check every answer.'
@@ -242,7 +242,8 @@ export function LoginPage() {
               {isLogin ? 'No account yet?' : 'Already have an account?'}{' '}
               <button
                 type="button"
-                className="font-medium text-text underline underline-offset-2"
+                className="font-medium text-text underline underline-offset-2 disabled:cursor-not-allowed disabled:opacity-55"
+                disabled={busy}
                 onClick={() => switchTo(isLogin ? 'signup' : 'login')}
               >
                 {isLogin ? 'Create an account' : 'Log in'}

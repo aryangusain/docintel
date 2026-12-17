@@ -23,18 +23,22 @@ export function ExampleAnswer() {
           How long is the pump covered by the warranty?
         </p>
         <p className="text-reading">
-          The pump is covered for 24 months from the date of purchase{' '}
-          <button
-            type="button"
-            className={`${citationMarker(open)} hover:underline`}
-            aria-label="Source 1: pump-manual.pdf, page 12"
-            aria-expanded={open}
-            aria-controls={id}
-            onClick={() => setOpen(!open)}
-          >
-            [1]
-          </button>
-          .
+          The pump is covered for 24 months from the date of{' '}
+          {/* Keeps "purchase [1]." together: the marker never wraps onto its own line. */}
+          <span className="whitespace-nowrap">
+            purchase{' '}
+            <button
+              type="button"
+              className={`${citationMarker(open)} hover:underline`}
+              aria-label="Source 1: pump-manual.pdf, page 12"
+              aria-expanded={open}
+              aria-controls={id}
+              onClick={() => setOpen(!open)}
+            >
+              [1]
+            </button>
+            .
+          </span>
         </p>
         {open && (
           <div id={id} className="rounded-md border border-divider bg-bg p-4">

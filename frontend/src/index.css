@@ -26,6 +26,19 @@
   --text-reading--line-height: 1.6875rem;
   --text-title: 1.125rem;
   --text-title--line-height: 1.625rem;
+  /* Landing and auth headings (font-size, line-height, tracking, weight in one class) */
+  --text-heading: 1.75rem;
+  --text-heading--line-height: 2.125rem;
+  --text-heading--letter-spacing: -0.03125rem;
+  --text-heading--font-weight: 600;
+  --text-display-sm: 2.125rem;
+  --text-display-sm--line-height: 2.5rem;
+  --text-display-sm--letter-spacing: -0.05rem;
+  --text-display-sm--font-weight: 600;
+  --text-display: 3rem;
+  --text-display--line-height: 3.25rem;
+  --text-display--letter-spacing: -0.075rem;
+  --text-display--font-weight: 600;
 
   /* Shape: chips 4px, controls 8px, panels 12px */
   --radius-sm: 0.25rem;

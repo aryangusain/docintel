@@ -43,7 +43,8 @@ spacing:
   lg: 24px
   xl: 32px
   xxl: 48px
-  section: 96px
+  section: 72px
+  section-mobile: 48px
 ---
 
 # DocIntel design
@@ -69,8 +70,8 @@ The single source for DocIntel's visual style. Tokens are implemented once in
 | Token | Value | Use | Contrast on bg / surface / raised |
 |---|---|---|---|
 | bg | #08090a | Page canvas. Near-black, not pure black. | – |
-| surface | #0f1011 | Sidebar, panels, table heads. | – |
-| raised | #18191a | Hover, selected nav item, question bubble, alternating landing bands. | – |
+| surface | #0f1011 | Sidebar, panels, table heads, the landing "How it works" band. | – |
+| raised | #18191a | Hover, selected nav item, question bubble. | – |
 | text | #f7f8f8 | Body text and headings. | 18.7 / 17.9 / 16.6 |
 | muted | #9c9da1 | Secondary text, labels, metadata. | 7.4 / 7.0 / 6.5 |
 | control | #6b6c72 | Borders of inputs and buttons. | 3.8 / 3.6 / 3.4 |
@@ -94,11 +95,14 @@ text alternative.
   latency, dates, hashes. Self-hosted (`@fontsource/ibm-plex-mono`).
 - Weights: 400 body, 500 labels and buttons, 600 headings. No 700+.
 - Negative tracking only on display sizes (landing). App headings use `tracking-tight` at most.
+- `display`, `display-sm` and `heading` are `@theme` text tokens that carry size, line height,
+  tracking and weight: use the `text-display`, `text-display-sm` and `text-heading` classes.
+- Limits inside sentences ("5 MB", "50 pages") are body text in Inter, not `data`.
 
 | Token | Size / line | Use |
 |---|---|---|
-| display | 48 / 52, 600, −1.2px | Landing hero (34 / 40 under 640px). |
-| heading | 28 / 34, 600, −0.5px | Landing section headings. |
+| display | 48 / 52, 600, −1.2px | Landing hero (`text-display-sm`, 34 / 40, −0.8px, under 640px). Exactly two lines from 1280px. |
+| heading | 28 / 34, 600, −0.5px | Landing section headings and auth page titles. |
 | title | 18 / 26, 600 | App page headers (`PageHeader`). |
 | section | 15 / 22, 600 | Section headings inside app pages. |
 | reading | 16 / 27 | Answers, source passages, landing copy. |
@@ -108,10 +112,15 @@ text alternative.
 
 ## Spacing and layout
 
-- 4px base. Steps 4, 8, 12, 16, 24, 32, 48, 96 (Tailwind 1, 2, 3, 4, 6, 8, 12, 24).
+- 4px base. Steps 4, 8, 12, 16, 24, 32, 48, 72 (Tailwind 1, 2, 3, 4, 6, 8, 12, 18).
 - App pages: 16px inner padding on mobile, 32px from `sm`. Content max width 64rem (Playground
-  wider). Landing: max width 72rem, 96px between sections on desktop, 64px on mobile.
+  wider). Landing: max width 72rem; sections have 72px vertical padding on desktop, 48px on mobile.
 - Dense tool UI: tables over card grids, left-aligned text, no cards inside cards.
+- Landing backgrounds: the hero, "Built to be checked" and "Good to know" are on `bg`. "How it
+  works" is the only band: `surface`, full width, with a 1px `divider` line at its top and bottom.
+  "Good to know" has a 1px `divider` above it, inside the content width. Each section change uses
+  either a band or a divider, never both. From lg, "Built to be checked" and "Good to know" put the
+  heading in the left third and the content on the right.
 - Breakpoints: Tailwind defaults. The sidebar appears from `md` (768px); the chat source panel
   docks from 1024px.
 - Chat: the conversation and the question box share one reading column of about 70ch. The
@@ -138,7 +147,9 @@ gradients, glows, glass blur or spotlight effects. No pill-shaped buttons.
 - **Fields** (`field`): bg fill, `control` border, 8px radius.
 - **Focus**: 2px `info` outline, 2px offset, on every control.
 - **Logo**: a citation marker `[■]` in `accent`, always next to the visible name "DocIntel"
-  (`components/Wordmark.tsx`); the same mark is the favicon.
+  (`components/Wordmark.tsx`); the same mark is the favicon. Sizes: `md` (20px mark, 16px name)
+  in the app shell; `lg` (28px mark, 20px name) in the landing header and on the auth pages,
+  where it links to "/".
 - **Page header** (`components/PageHeader.tsx`): title 18px, optional one-line muted description,
   actions on the right.
 - **Tables**: caption/small head in muted, `divider` row rules, numbers in `data`.

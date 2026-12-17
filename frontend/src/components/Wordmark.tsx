@@ -16,13 +16,25 @@ export function LogoMark({ className = 'size-5' }: { className?: string }) {
   )
 }
 
+const SIZES = {
+  md: { mark: 'size-5', text: 'text-base' }, // app sidebar and top bar
+  lg: { mark: 'size-7', text: 'text-xl' }, // landing header and auth pages: 28px mark, 20px name
+}
+
 /** The mark and product name, shared by the app shell and the login page at the same inset. */
-export function Wordmark({ inset = true }: { inset?: boolean }) {
+export function Wordmark({
+  inset = true,
+  size = 'md',
+}: {
+  inset?: boolean
+  size?: keyof typeof SIZES
+}) {
+  const s = SIZES[size]
   return (
     <span
-      className={`flex items-center gap-2 text-base font-semibold tracking-tight ${inset ? 'md:px-2' : ''}`}
+      className={`flex items-center gap-2 font-semibold tracking-tight ${s.text} ${inset ? 'md:px-2' : ''}`}
     >
-      <LogoMark />
+      <LogoMark className={s.mark} />
       DocIntel
     </span>
   )
