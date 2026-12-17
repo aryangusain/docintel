@@ -17,6 +17,7 @@ import {
   type RunSummary,
 } from './api'
 import { MetricChart } from './MetricChart'
+import { PageHeader } from '../components/PageHeader'
 
 // Names and labels only: every number on this page comes from a saved run.
 const ABLATION_ORDER = ['dense', '+keyword', '+rrf', '+rerank', '+dedup']
@@ -571,7 +572,7 @@ export function EvaluationPage() {
 
   return (
     <div className="space-y-8">
-      <h1 className="text-title font-semibold">Evaluation</h1>
+      <PageHeader title="Evaluation" />
       {error && (
         <p role="alert" className="text-danger">
           {error}

@@ -5,6 +5,7 @@ import type { LucideIcon } from 'lucide-react'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { errorText } from '../lib/api'
 import { deleteDocument, listDocuments, uploadDocument, type DocumentItem } from './api'
+import { PageHeader } from '../components/PageHeader'
 
 // Mirrors the backend default (MAX_FILE_SIZE_MB); the backend stays authoritative. Checked here
 // because when the server answers 413 early, browsers often report a network error instead.
@@ -197,16 +198,14 @@ export function DocumentsPage() {
 
   return (
     <section aria-labelledby="documents-heading">
-      <h1 id="documents-heading" className="text-title font-semibold">
-        Documents
-      </h1>
+      <PageHeader id="documents-heading" title="Documents" />
 
       <div
         onDragEnter={onDragOver}
         onDragOver={onDragOver}
         onDragLeave={onDragLeave}
         onDrop={onDrop}
-        className={`mt-4 flex min-h-20 flex-wrap items-center gap-x-4 gap-y-2 rounded-md border px-4 py-3 transition-colors duration-150 ${
+        className={`flex min-h-20 flex-wrap items-center gap-x-4 gap-y-2 rounded-md border px-4 py-3 transition-colors duration-150 ${
           dragging ? 'border-info bg-raised' : 'border-dashed border-control bg-surface'
         }`}
       >

@@ -17,6 +17,7 @@ import {
   type TraceItem,
 } from './api'
 import { StageTable } from './StageTable'
+import { PageHeader } from '../components/PageHeader'
 
 const MAX_QUESTION_CHARS = 1000
 const STAGE_ORDER: StageName[] = [
@@ -145,7 +146,7 @@ export function PlaygroundPage() {
 
   return (
     <div className="space-y-6">
-      <h1 className="text-title font-semibold">Retrieval playground</h1>
+      <PageHeader title="Retrieval playground" />
 
       <form onSubmit={(e) => void run(e)} className="space-y-4">
         <div>
