@@ -68,7 +68,7 @@ export function LandingPage() {
       <main className="mx-auto max-w-6xl px-4 sm:px-8">
         <section className="grid items-start gap-12 py-14 sm:py-20 lg:grid-cols-[minmax(0,1fr)_minmax(0,28rem)] lg:gap-16">
           <div className="max-w-xl">
-            <h1 className="text-[2rem] leading-[1.15] font-semibold tracking-tight sm:text-[2.5rem]">
+            <h1 className="text-[2rem] leading-[1.15] font-semibold tracking-tight text-balance sm:text-[2.5rem]">
               Ask your documents. Check every answer.
             </h1>
             <p className="mt-5 text-base leading-[1.7] text-muted sm:text-lg">

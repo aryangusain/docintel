@@ -222,6 +222,48 @@ describe('playground', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Value error, bad combination')
   })
 
+  it('announces a failed run and never says results are ready after it', async () => {
+    reply = () => jsonResponse({ detail: [{ msg: 'Value error, bad combination' }] }, 422)
+    await runQuery()
+    expect(await screen.findByRole('alert')).toHaveTextContent('Value error, bad combination')
+    const status = screen.getByText(
+      (_, el) => el?.getAttribute('role') === 'status' && el.tagName === 'P',
+    )
+    expect(status).toHaveTextContent(/^$/)
+    expect(screen.queryByText('Retrieval results ready.')).not.toBeInTheDocument()
+  })
+
+  it('announces running and then ready, as one status line', async () => {
+    let release!: () => void
+    const pending = new Promise<void>((resolve) => (release = resolve))
+    const original = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url, init) => {
+      if (url !== '/api/documents') await pending
+      return original(url, init)
+    })
+    render(
+      <AuthProvider>
+        <MemoryRouter initialEntries={['/playground']}>
+          <AppRoutes />
+        </MemoryRouter>
+      </AuthProvider>,
+    )
+    fireEvent.change(await screen.findByLabelText('Question'), { target: { value: 'q' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Run retrieval' }))
+    expect(await screen.findByText('Running retrieval…')).toHaveAttribute('role', 'status')
+    release()
+    expect(await screen.findByText('Retrieval results ready.')).toHaveAttribute('role', 'status')
+  })
+
+  it('has a skip link that moves focus to the main content', async () => {
+    await runQuery()
+    const skip = screen.getByRole('link', { name: 'Skip to content' })
+    expect(skip).toHaveAttribute('href', '#main')
+    expect(skip).toHaveClass('sr-only', 'focus-visible:not-sr-only') // shown on keyboard focus
+    fireEvent.click(skip)
+    expect(screen.getByRole('main')).toHaveFocus()
+  })
+
   it('rejects a response of the wrong shape', async () => {
     const bad = result()
     bad.stages[0].items.push(item('ghost', 3, 0.1)) // an id with no chunk

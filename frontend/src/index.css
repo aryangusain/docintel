@@ -53,6 +53,16 @@
     line-height: var(--text-body--line-height);
   }
 
+  a,
+  button,
+  summary,
+  label,
+  input,
+  select,
+  textarea {
+    touch-action: manipulation;
+  }
+
   :focus-visible {
     outline: 2px solid var(--color-info);
     outline-offset: 2px;

@@ -223,8 +223,13 @@ export function PlaygroundPage() {
         </p>
       )}
 
+      <p role="status" className="sr-only">
+        {busy ? 'Running retrieval…' : result ? 'Retrieval results ready.' : ''}
+      </p>
+
       {result && view && (
-        <div className="space-y-8" aria-live="polite">
+        // Announced as one line below: a live region around the tables would read them all out.
+        <div className="space-y-8">
           <p>
             <span className="text-muted">Results for: </span>
             {asked}

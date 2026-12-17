@@ -105,8 +105,10 @@ export function LoginPage() {
               <input
                 id={`${id}-email`}
                 className="field"
+                name="email"
                 type="email"
                 autoComplete="email"
+                spellCheck={false}
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -120,6 +122,7 @@ export function LoginPage() {
                 id={`${id}-password`}
                 ref={passwordRef}
                 className="field"
+                name="password"
                 type="password"
                 autoComplete={isLogin ? 'current-password' : 'new-password'}
                 minLength={isLogin ? undefined : 6}

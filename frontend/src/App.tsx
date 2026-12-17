@@ -42,6 +42,17 @@ function ProtectedLayout({ user }: { user: AuthUser }) {
   const wide = useMatch('/playground') !== null // four result columns from xl
   return (
     <div className="relative flex h-dvh flex-col md:flex-row">
+      <a
+        href="#main"
+        // Focus directly: no #main left in the URL, and it works when the hash is already #main.
+        onClick={(e) => {
+          e.preventDefault()
+          document.getElementById('main')?.focus()
+        }}
+        className="btn btn-primary sr-only focus-visible:not-sr-only focus-visible:absolute focus-visible:top-2 focus-visible:left-2 focus-visible:z-20"
+      >
+        Skip to content
+      </a>
       <header
         className={`flex items-center gap-3 border-b border-divider bg-surface ${SHELL_INSET} md:h-full md:w-56 md:shrink-0 md:flex-col md:items-stretch md:gap-6 md:border-r md:border-b-0`}
       >
@@ -75,10 +86,12 @@ function ProtectedLayout({ user }: { user: AuthUser }) {
           position: relative, so visually hidden (absolute) children stay inside it instead of
           extending the document. The chat page scrolls its own conversation. */}
       <main
+        id="main"
+        tabIndex={-1}
         className={
           chat
-            ? 'relative min-h-0 min-w-0 flex-1 overflow-hidden'
-            : 'relative min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-6 sm:px-8 md:py-8'
+            ? 'relative min-h-0 min-w-0 flex-1 outline-none overflow-hidden'
+            : 'relative min-h-0 min-w-0 flex-1 outline-none overflow-y-auto px-4 py-6 sm:px-8 md:py-8'
         }
       >
         <div className={chat ? 'h-full' : wide ? 'mx-auto max-w-[100rem]' : 'mx-auto max-w-5xl'}>

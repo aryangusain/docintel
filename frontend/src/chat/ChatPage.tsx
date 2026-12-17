@@ -196,7 +196,7 @@ export function ChatPage() {
                 onChange={(e) => setQuestion(e.target.value)}
                 onKeyDown={onKeyDown}
                 disabled={noReadyDocs}
-                placeholder="Ask about your documents"
+                placeholder="Ask about your documents…"
                 aria-describedby={`${inputId}-hint`}
                 className="block w-full resize-none bg-transparent px-3 py-2 placeholder:text-muted focus-visible:outline-none disabled:cursor-not-allowed"
               />
