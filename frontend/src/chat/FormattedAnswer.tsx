@@ -29,7 +29,7 @@ export function FormattedAnswer({ text, citations, renderCite }: Props) {
     })
 
   return (
-    <div className="space-y-3.5 text-base leading-[1.7]">
+    <div className="space-y-4 text-reading">
       {parseBlocks(text).map((block, b) => {
         if (block.type === 'p') {
           return (

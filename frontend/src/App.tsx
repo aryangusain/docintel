@@ -26,7 +26,7 @@ function Loading() {
 }
 
 const navLink = ({ isActive }: { isActive: boolean }) =>
-  `flex items-center gap-2 rounded-md px-2.5 py-1.5 font-medium ${
+  `relative flex items-center gap-2 rounded-md font-medium max-md:size-9 max-md:justify-center md:px-2 md:py-1.5 ${
     isActive ? 'bg-raised text-text' : 'text-muted hover:bg-raised hover:text-text'
   }`
 
@@ -39,24 +39,35 @@ const NAV = [
 
 function ProtectedLayout({ user }: { user: AuthUser }) {
   const chat = useMatch('/chat') !== null
-  const wide = useMatch('/playground') !== null // four result columns from xl
   return (
     <div className="relative flex h-dvh flex-col md:flex-row">
+      <a
+        href="#main"
+        // Focus directly: no #main left in the URL, and it works when the hash is already #main.
+        onClick={(e) => {
+          e.preventDefault()
+          document.getElementById('main')?.focus()
+        }}
+        className="btn btn-primary sr-only focus-visible:not-sr-only focus-visible:absolute focus-visible:top-2 focus-visible:left-2 focus-visible:z-20"
+      >
+        Skip to content
+      </a>
       <header
-        className={`flex items-center gap-3 border-b border-divider bg-surface ${SHELL_INSET} md:h-full md:w-56 md:shrink-0 md:flex-col md:items-stretch md:gap-6 md:border-r md:border-b-0`}
+        className={`flex items-center gap-3 border-b border-divider bg-surface ${SHELL_INSET} md:h-full md:w-50 md:shrink-0 md:flex-col md:items-stretch md:gap-5 md:border-r md:border-b-0`}
       >
         <Wordmark />
         <nav aria-label="Main" className="flex gap-1 md:flex-col">
           {NAV.map(({ to, label, Icon }) => (
             <NavLink key={to} to={to} className={navLink}>
-              <Icon aria-hidden="true" className="size-4" />
-              {label}
+              <Icon aria-hidden="true" className="size-4 shrink-0" />
+              {/* Icons only in the small-screen top bar; the name stays the accessible name. */}
+              <span className="max-md:sr-only">{label}</span>
             </NavLink>
           ))}
         </nav>
         <div className="ml-auto flex min-w-0 items-center gap-2 md:mt-auto md:ml-0 md:flex-col md:items-stretch md:border-t md:border-divider md:pt-3">
           <span
-            className="hidden truncate text-small text-muted sm:block md:px-2.5"
+            className="hidden truncate text-small text-muted md:block md:px-2"
             title={user.email}
           >
             {user.email}
@@ -66,8 +77,8 @@ function ProtectedLayout({ user }: { user: AuthUser }) {
             className={`${navLink({ isActive: false })} cursor-pointer`}
             onClick={() => void supabase.auth.signOut()}
           >
-            <LogOut aria-hidden="true" className="size-4" />
-            Log out
+            <LogOut aria-hidden="true" className="size-4 shrink-0" />
+            <span className="max-md:sr-only">Log out</span>
           </button>
         </div>
       </header>
@@ -75,13 +86,15 @@ function ProtectedLayout({ user }: { user: AuthUser }) {
           position: relative, so visually hidden (absolute) children stay inside it instead of
           extending the document. The chat page scrolls its own conversation. */}
       <main
+        id="main"
+        tabIndex={-1}
         className={
           chat
-            ? 'relative min-h-0 min-w-0 flex-1 overflow-hidden'
-            : 'relative min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-6 sm:px-8 md:py-8'
+            ? 'relative min-h-0 min-w-0 flex-1 outline-none overflow-hidden'
+            : 'relative min-h-0 min-w-0 flex-1 outline-none overflow-y-auto px-4 py-6 sm:px-8 md:py-8'
         }
       >
-        <div className={chat ? 'h-full' : wide ? 'mx-auto max-w-[100rem]' : 'mx-auto max-w-5xl'}>
+        <div className={chat ? 'h-full' : 'mx-auto max-w-5xl'}>
           <ChatProvider>
             <Outlet />
           </ChatProvider>

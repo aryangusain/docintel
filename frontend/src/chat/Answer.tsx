@@ -1,3 +1,4 @@
+import { FileText } from 'lucide-react'
 import { FormattedAnswer } from './FormattedAnswer'
 import { citationMarker } from './marker'
 import { PANEL_ID, SourcePanel } from './SourcePanel'
@@ -38,7 +39,7 @@ export function Answer({ qa, openN, inlinePanel, onToggle, onClose }: Props) {
   return (
     <article>
       <h2 className="sr-only">Question</h2>
-      <p className="ml-auto w-fit max-w-[80%] rounded-md bg-raised px-4 py-2.5 text-base leading-relaxed whitespace-pre-wrap">
+      <p className="ml-auto w-fit max-w-[80%] rounded-md bg-raised px-4 py-2.5 text-reading whitespace-pre-wrap">
         {qa.question}
       </p>
 
@@ -66,17 +67,22 @@ export function Answer({ qa, openN, inlinePanel, onToggle, onClose }: Props) {
         {done &&
           !qa.abstain &&
           (qa.citations.length > 0 ? (
-            <ul aria-label="Sources" className="space-y-1 text-small">
+            <ul
+              aria-label="Sources"
+              className="divide-y divide-divider border-y border-divider text-small"
+            >
               {qa.citations.map((c) => (
                 <li key={c.n}>
                   <button
                     type="button"
-                    className="text-left text-muted hover:text-text"
+                    className="flex w-full items-start gap-2 py-1.5 text-left text-muted hover:text-text"
                     aria-expanded={c.n === openN}
                     aria-controls={c.n === openN ? PANEL_ID : undefined}
                     onClick={(e) => onToggle(c.n, e.currentTarget)}
                   >
-                    <span className={citationMarker(c.n === openN)}>[{c.n}]</span> {sourceLabel(c)}
+                    <span className={citationMarker(c.n === openN)}>[{c.n}]</span>{' '}
+                    <FileText aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+                    <span className="min-w-0 break-words">{sourceLabel(c)}</span>
                   </button>
                 </li>
               ))}

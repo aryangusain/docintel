@@ -3,7 +3,7 @@
 Production-oriented RAG platform: upload PDF/DOCX/TXT, ask questions, get streamed answers with verifiable citations. Differentiators: retrieval playground, metrics-backed evaluation dashboard, security and observability. Full spec: `docs/SPEC.md`.
 
 ## Stack (do not add dependencies without asking)
-- Frontend: React, TypeScript (strict), Vite, Tailwind CSS v4 (via `@tailwindcss/vite`, no tailwind.config.js), Recharts, react-router-dom, @supabase/supabase-js, lucide-react, @fontsource-variable/ibm-plex-sans, @fontsource/ibm-plex-mono, Vitest + Testing Library
+- Frontend: React, TypeScript (strict), Vite, Tailwind CSS v4 (via `@tailwindcss/vite`, no tailwind.config.js), Recharts, react-router-dom, @supabase/supabase-js, lucide-react, @fontsource-variable/inter, @fontsource/ibm-plex-mono, Vitest + Testing Library
 - Backend: Python 3.13.15 (CI and local must both stay on 3.13), FastAPI, Pydantic, pydantic-settings, Pytest (asyncio_mode=auto), Ruff
 - Node: 24.21.0 (CI and local must both stay on Node 24)
 - RAG: LlamaIndex for node/document objects ONLY. Retrieval, RRF, dedup, token budgeting are custom code. The LLM uses `google-genai` directly behind the `core/llm.py` protocol, not the LlamaIndex LLM wrapper.
@@ -79,17 +79,15 @@ Evaluation checks (by hand):
 - Real Gemini eval runs: the CLI prints the planned calls first and needs the human's OK; a rerun must then show 0 live calls (all from eval/.cache/).
 - An answer run with verdicts missing because of provider errors is incomplete: rerun it from the cache, then mark the incomplete run `failed` in the SQL editor. Never delete a run.
 
-## UI design rules (frontend)
-- Dark only (`color-scheme: dark`), no theme toggle, no light styles. Tokens live once in `frontend/src/index.css` (`@theme`): bg, surface, raised, text, muted, control, divider, evidence, danger, success, info. Use them; no new hex values in components.
-- Evidence yellow (`evidence`) is ONLY for citations and highlighted source text. Never for brand, buttons, links or focus. Focus ring is `info`; primary buttons are `text` on `bg`.
-- Fonts: IBM Plex Sans for UI; IBM Plex Mono (`data` utility) only for data: sizes, pages, scores, latency, dates. Self-hosted via @fontsource, no remote assets.
-- Icons: lucide-react, only where they help scanning, `aria-hidden` next to visible text or an `aria-label` on icon-only buttons.
-- Dense tool UI: tables over card grids, left-aligned, no cards inside cards. Radius 6px or less. No gradients, glows, glass blur, pill shapes everywhere, emoji, oversized headings, slogans or centered marketing text.
-- Motion only as feedback, under 200 ms; continuous indicators (indexing spinner) are `motion-safe:` only.
+## UI rules (frontend)
+- Visual style (colours, type, spacing, radius, components, page layouts) is defined in `docs/DESIGN.md`, including the hard rules: dark only, and evidence yellow only for citations and highlighted source text. Tokens live once in `frontend/src/index.css` (`@theme`); no hex values in components.
+- Fonts and other assets are self-hosted (@fontsource); no remote assets.
+- Icons: lucide-react, `aria-hidden` next to visible text or an `aria-label` on icon-only buttons.
+- Continuous indicators (indexing spinner) are `motion-safe:` only; other motion is short feedback.
 - WCAG AA text contrast, control borders 3:1 (`divider` is decorative only), visible focus on every control. Shared controls: `btn`, `btn-primary`, `btn-danger`, `btn-ghost`, `field`; confirmations use `components/ConfirmDialog` (native `<dialog>`), never `window.confirm`.
-- App shell: left sidebar (top bar on small screens); Playground and Evaluation get nav entries in Phase 4.
+- App shell: from 768px a left sidebar with the logo, labelled nav (Documents, Chat, Playground, Evaluation), the user's email and Log out. Below 768px a top bar with the logo, icon-only nav links and an icon-only Log out; their names stay as visually hidden text, so the accessible names do not change. A "Skip to content" link moves focus to `<main>`.
 - Untrusted text (answers, snippets, filenames, questions, errors) is rendered as React elements and text nodes only; never `dangerouslySetInnerHTML` (ESLint bans it). Answers alone go through `chat/format.ts` + `FormattedAnswer`, which supports ONLY paragraphs, **bold**, flat bullet (`*`/`-`) and flat numbered lists (keeping the model's numbers); links, images, HTML, code, tables and headings stay literal. Partial input must render safely (unclosed `**` stays text). Snippets, filenames and questions stay plain. The system prompt asks for the same subset; change both together.
-- Chat layout: only the conversation scrolls; reading column about 70ch; question box outside the scroll area on a solid background. Question in a right-aligned `raised` block, answer full width with no box, 16px/1.7. Citation markers are one `[n]` button, never wrapping; the single open one is `evidence` background with `bg` text. Sources open in a docked 400px right column from 1024px (inline below), with a fixed header and only the passage scrolling; Escape or close returns focus to the citation.
+- Chat layout: only the conversation scrolls; the question box stays outside the scroll area, so answers never run under it. Citation markers are one `[n]` button, never wrapping; only one source is open at a time. Sources open in a docked right column from 1024px (inline below), with a fixed header and only the passage scrolling; Escape or close returns focus to the citation.
 
 ## Conventions
 - Python: type hints everywhere, Pydantic models at API boundaries, Ruff-clean (rules E,F,I,B,UP,S; line length 100), structured JSON logs with request ID.

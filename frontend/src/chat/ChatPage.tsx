@@ -8,6 +8,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from 'react'
+import { flushSync } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { Square } from 'lucide-react'
 import { listDocuments, type DocumentItem } from '../documents/api'
@@ -25,6 +26,14 @@ export const MAX_QUESTION_CHARS = 1000 // mirrors the backend limit
 // gutter, which the box also reserves although it never scrolls.
 const COLUMN = 'mx-auto w-full max-w-[70ch] px-4 text-base sm:px-8'
 const GUTTER = '[scrollbar-gutter:stable]'
+
+// Generic sentence starters: a click fills the box for the user to finish, it never sends.
+const STARTERS = [
+  'What does the document say about ',
+  'What are the steps to ',
+  'What is the limit for ',
+  'Who is responsible for ',
+]
 
 /** What the polite live region announces: one line per state change, not every token. */
 function announcement(qa: QA | undefined): string {
@@ -55,6 +64,7 @@ export function ChatPage() {
   const atBottom = useRef(true)
   const scrollRef = useRef<HTMLDivElement>(null)
   const openerRef = useRef<HTMLElement | null>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
   const inputId = useId()
 
   const applyDocuments = useCallback((all: DocumentItem[]) => {
@@ -119,6 +129,14 @@ export function ChatPage() {
     submit()
   }
 
+  function start(text: string) {
+    flushSync(() => setQuestion(text)) // the value must be in place before the caret moves
+    const box = inputRef.current
+    if (!box) return
+    box.focus()
+    box.setSelectionRange(text.length, text.length)
+  }
+
   const toggle =
     (qaId: string): ToggleCitation =>
     (n, opener) => {
@@ -158,9 +176,31 @@ export function ChatPage() {
                   </p>
                 ) : (
                   ready !== null && (
-                    <p className="text-muted">
-                      Ask a question about your documents. Each answer lists the passages it cites.
-                    </p>
+                    <div>
+                      <p className="text-muted">
+                        Ask a question about your documents. Each answer lists the passages it
+                        cites; select a citation to read the source.
+                      </p>
+                      <p id={`${inputId}-starters`} className="mt-6 text-small text-muted">
+                        Start with
+                      </p>
+                      <ul
+                        aria-labelledby={`${inputId}-starters`}
+                        className="mt-2 flex flex-wrap gap-2"
+                      >
+                        {STARTERS.map((s) => (
+                          <li key={s}>
+                            <button
+                              type="button"
+                              className="btn text-body font-normal"
+                              onClick={() => start(s)}
+                            >
+                              {s.trimEnd()}…
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
                   )
                 ))}
               {qas.map((qa) => (
@@ -189,6 +229,7 @@ export function ChatPage() {
                 Question
               </label>
               <textarea
+                ref={inputRef}
                 id={inputId}
                 rows={2}
                 maxLength={MAX_QUESTION_CHARS}
@@ -196,7 +237,7 @@ export function ChatPage() {
                 onChange={(e) => setQuestion(e.target.value)}
                 onKeyDown={onKeyDown}
                 disabled={noReadyDocs}
-                placeholder="Ask about your documents"
+                placeholder="Ask about your documents…"
                 aria-describedby={`${inputId}-hint`}
                 className="block w-full resize-none bg-transparent px-3 py-2 placeholder:text-muted focus-visible:outline-none disabled:cursor-not-allowed"
               />
