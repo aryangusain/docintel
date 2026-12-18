@@ -185,6 +185,14 @@ function RowHead({ children }: { children: ReactNode }) {
 
 const tr = 'border-b border-divider'
 
+/** After the commit: uncommitted changes, or that nobody recorded them (no git in the image). */
+function GitNote({ run, dirty }: { run: Run; dirty: string }) {
+  const state = at(run.config, 'git_dirty')
+  if (state === false) return null
+  if (state === true) return <span className="text-danger"> {dirty}</span>
+  return <span className="font-sans text-muted"> Git state not recorded</span>
+}
+
 function RunHeader({ run, title }: { run: Run; title: string }) {
   const models = [
     text(at(run.config, 'embedding_model')) ?? MISSING,
@@ -203,9 +211,7 @@ function RunHeader({ run, title }: { run: Run; title: string }) {
       'Git',
       <>
         <span className="data">{short(run.git_sha, 7)}</span>
-        {at(run.config, 'git_dirty') === true && (
-          <span className="text-danger"> uncommitted changes</span>
-        )}
+        <GitNote run={run} dirty="uncommitted changes" />
       </>,
     ],
     ['Golden hash', <span className="data">{short(run.dataset_version, 12)}</span>],
@@ -663,9 +669,7 @@ function ResultGroup({
             <span className="data">{fmtDate(run.created_at)}</span>
             <span className="data">
               {short(run.git_sha, 7)}
-              {at(run.config, 'git_dirty') === true && (
-                <span className="text-danger"> uncommitted</span>
-              )}
+              <GitNote run={run} dirty="uncommitted" />
             </span>
           </p>
         )}

@@ -439,6 +439,20 @@ describe('evaluation dashboard', () => {
       expect(answers).not.toHaveTextContent('uncommitted')
     })
 
+    it('says when the git state was not recorded, and nothing for a clean run', async () => {
+      runs.r1 = retrievalRun('r1', { config: { ...retrievalRun().config, git_dirty: null } })
+      renderPage()
+      const retrieval = await group('Retrieval')
+      const answers = await group('Answers')
+      await waitFor(() => expect(answers).toHaveTextContent('fedcba9'))
+      expect(retrieval).toHaveTextContent('abcdef1 Git state not recorded')
+      expect(retrieval).not.toHaveTextContent('uncommitted')
+      expect(answers).not.toHaveTextContent('Git state') // git_dirty: false
+      await openTab('Method and limits')
+      const title = await screen.findByText('Retrieval run', { selector: 'p' })
+      expect(title.parentElement).toHaveTextContent('abcdef1 Git state not recorded')
+    })
+
     it('never calls an unknown environment local or EC2', async () => {
       runs.r1 = retrievalRun('r1', { environment: 'staging' })
       renderPage()
