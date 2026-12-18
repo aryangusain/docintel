@@ -105,7 +105,10 @@ describe('login page', () => {
     expect(screen.queryByText(CONFIRM_EMAIL)).not.toBeInTheDocument()
     expect(screen.queryByText('User already registered')).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Log in instead' }))
+    const logInInstead = screen.getByRole('button', { name: 'Log in instead' })
+    // An effect focuses this button; if it ran after the click, it would undo the click's focus.
+    await waitFor(() => expect(logInInstead).toHaveFocus())
+    fireEvent.click(logInInstead)
     expect(screen.getByRole('heading', { name: 'Log in' })).toBeInTheDocument()
     expect(screen.getByLabelText('Email')).toHaveValue('ada@example.com')
     expect(screen.getByLabelText('Password')).toHaveFocus()
