@@ -28,11 +28,14 @@ Region **eu-west-1**, the same as the database: from elsewhere, round trips domi
 | Inbound | 22 from your IP only; 80 and 443 from anywhere |
 
 Allocate an Elastic IP and associate it with the instance, so the DNS record stays valid after a
-stop and start.
+stop and start. It costs money while attached too, like every public IPv4 address.
 
 ```
 ssh -i <key.pem> ubuntu@<ip>
 ```
+
+If SSH times out later, your own IP address has probably changed: update the port 22 rule in the
+security group.
 
 On the instance, add 2 GB of swap (the image build needs it), then install Docker:
 
@@ -219,7 +222,7 @@ docker compose run --rm -v "$PWD/eval:/app/eval" -e GIT_SHA="$GIT_SHA" backend \
 # answers: prints the planned Gemini calls and waits for y
 docker compose run --rm -v "$PWD/eval:/app/eval" -e GIT_SHA="$GIT_SHA" backend \
     python -m scripts.run_eval answer --user-id <uuid> \
-    --corpus ../eval/sample_corpus --environment ec2
+    --corpus ../eval/sample_corpus --environment ec2 --rpm 10
 ```
 
 - The environment is part of the cache key, so local results are not reused. Compare the printed
@@ -253,10 +256,12 @@ Check that both runs appear on the Evaluation page, labeled EC2.
 First check that `eval/.cache` and the demo recording are on your machine. Then:
 
 - [ ] Terminate the instance.
-- [ ] Release the Elastic IP right after: it costs money while unattached.
+- [ ] Release the Elastic IP right after terminating: it keeps costing money until you release it.
 - [ ] Delete any EBS volumes and snapshots that are left.
 - [ ] Delete the security group and the key pair.
 - [ ] Delete the DNS A record.
 - [ ] In Supabase Auth, remove the production URL and restore the old Site URL.
+- [ ] Optional: rotate the Gemini key and the Supabase secret key, which were stored on the server.
+      Create new ones, put them in your local `.env`, then delete the old ones.
 - [ ] Check every region in the EC2 console, and the billing dashboard, for anything still running.
 - [ ] Check the billing dashboard again the next day: charges appear late.
