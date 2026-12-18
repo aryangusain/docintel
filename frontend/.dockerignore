@@ -1,0 +1,8 @@
+# Tests import files from outside frontend/ (fixtures/, backend/), so `tsc -b` would fail on them.
+**/*.test.ts
+**/*.test.tsx
+src/test
+**/fixtures
+node_modules
+dist
+**/.env*
