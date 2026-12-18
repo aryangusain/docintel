@@ -1,0 +1,8 @@
+# Allowlist: only what the image needs, so .env, .venv, tests and caches can never get in.
+*
+!app
+!scripts
+!requirements.txt
+**/__pycache__
+**/*.pyc
+**/.env*
