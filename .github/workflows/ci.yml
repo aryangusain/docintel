@@ -58,3 +58,12 @@ jobs:
         run: npm run test
       - name: Build
         run: npm run build
+
+  docker:
+    name: Docker (compose build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Placeholder settings: the build needs no secrets, and nothing is pushed.
+      - name: Build both images
+        run: cp .env.example .env && docker compose build
