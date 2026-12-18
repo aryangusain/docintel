@@ -22,7 +22,6 @@ server {
     ssl_certificate_key /etc/letsencrypt/live/${DOMAIN}/privkey.pem;
 
     # One day only: the deployment is temporary and the domain has other uses.
-    add_header Strict-Transport-Security "max-age=86400" always;
-
+    set $hsts "max-age=86400";
     include /etc/nginx/app.conf;
 }
