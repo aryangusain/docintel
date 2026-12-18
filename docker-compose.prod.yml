@@ -1,0 +1,27 @@
+# HTTPS on top of docker-compose.yml. Needs DOMAIN and a certificate: see docs/deployment.md.
+
+services:
+  web:
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env}
+      NGINX_ENVSUBST_FILTER: ^DOMAIN$$
+    ports:
+      - '443:443'
+    volumes:
+      - ./frontend/nginx/https.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - letsencrypt:/etc/letsencrypt:ro
+
+  certbot: # run by hand with `docker compose run --rm certbot ...`, never started by `up`
+    image: certbot/certbot:v5.12.1
+    profiles: [certbot]
+    volumes:
+      - acme:/var/www/certbot
+      - letsencrypt:/etc/letsencrypt
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
+
+volumes:
+  letsencrypt:

@@ -108,7 +108,9 @@ docker compose logs backend | grep -E "error connecting|startup recovery failed|
   `DATABASE_URL` is the Session pooler URL.
 - `model warm-up failed`: the download failed. Run `docker compose restart backend`.
 
-Do not log in yet: over plain HTTP the password would travel unencrypted.
+Do not log in yet. The password itself goes from the browser straight to Supabase over HTTPS, but
+over plain HTTP the session token sent to `/api` can be read on the way, and so can the page be
+changed before it reaches you.
 
 ## 5. HTTPS
 

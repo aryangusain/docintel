@@ -33,6 +33,8 @@ services:
         VITE_SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY}
     ports:
       - '80:80'
+    volumes:
+      - acme:/var/www/certbot:ro # certificate challenges; empty unless certbot runs
     depends_on:
       backend:
         condition: service_healthy
@@ -41,3 +43,4 @@ services:
 
 volumes:
   models:
+  acme:
