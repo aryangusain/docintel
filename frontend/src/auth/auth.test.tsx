@@ -210,7 +210,8 @@ describe('login page', () => {
       error: null,
     })
     await signUp()
-    expect(await screen.findByRole('button', { name: 'Log in instead' })).toHaveFocus()
+    const logInInstead = await screen.findByRole('button', { name: 'Log in instead' })
+    await waitFor(() => expect(logInInstead).toHaveFocus()) // an effect moves the focus
   })
 
   it('shows other sign-up errors as-is', async () => {
