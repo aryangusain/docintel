@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppRoutes } from '../App'
@@ -182,7 +182,8 @@ describe('login page', () => {
     fill()
     fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
     const alert = await screen.findByText('Could not reach the sign-in service. Try again.')
-    expect(screen.getByRole('alert')).toHaveFocus()
+    // An effect moves the focus, so it can come just after the text appears.
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveFocus())
     expect(alert).toBeInTheDocument()
   })
 
