@@ -131,7 +131,7 @@ const JUDGE_UNRECORDED =
   'This run does not record its judge model. The evaluation script uses the answering model as its judge.'
 
 /**
- * What the run says about its judge, never nothing. Runs save no judge model today (only
+ * What the run says about its judge, never nothing. Older runs saved no judge_model (only
  * llm_model and config.gemini_model); run_eval.py judges with the same GeminiLLM that answers.
  */
 function judgeNote(run: Run): string {

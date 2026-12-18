@@ -575,7 +575,7 @@ describe('evaluation dashboard', () => {
 
     it('says so when the run does not record its judge model', async () => {
       const config = { ...answerRun().config } as Record<string, unknown>
-      delete config.judge_model // what run_eval.py saves today
+      delete config.judge_model // as in runs saved before run_eval.py recorded it
       runs.a1 = answerRun('a1', { config })
       renderPage()
       const texts = await judgeTexts()
