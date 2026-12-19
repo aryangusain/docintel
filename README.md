@@ -6,7 +6,7 @@ Upload PDF, DOCX and TXT files, ask questions, and get streamed answers with cit
 
 ## Demo
 
-Demo video: [<link>](https://youtu.be/yP9hMdgQBas)
+Demo video: [Watch on YouTube](https://youtu.be/yP9hMdgQBas)
 
 The live deployment was temporary and has been taken down.
 
@@ -45,6 +45,32 @@ Three things set it apart:
 ## Architecture
 
 The backend is a modular monolith in FastAPI. Its packages communicate through typed interfaces in `core`. The frontend is React and TypeScript. Supabase provides Postgres (with pgvector), authentication and private file storage.
+
+```mermaid
+flowchart LR
+    U["Browser<br/>React + TypeScript"]
+
+    subgraph HOST["Docker Compose on EC2"]
+        N["Nginx<br/>frontend files, /api proxy, HTTPS"]
+        API["FastAPI backend<br/>FastEmbed models on the CPU"]
+    end
+
+    subgraph SB["Supabase"]
+        AUTH["Auth"]
+        PG[("Postgres<br/>pgvector + full-text search")]
+        ST[("Storage<br/>private bucket")]
+    end
+
+    GEM["Gemini API"]
+
+    U -- "HTTPS" --> N
+    U -- "sign in" --> AUTH
+    N -- "/api, streamed answers (SSE)" --> API
+    API -- "public keys (JWKS)" --> AUTH
+    API -- "SQL filtered by user_id" --> PG
+    API -- "uploaded files" --> ST
+    API -- "answers and judge" --> GEM
+```
 
 | Package | Role |
 |---|---|
