@@ -6,7 +6,7 @@ Upload PDF, DOCX and TXT files, ask questions, and get streamed answers with cit
 
 ## Demo
 
-Demo video: <link>
+Demo video: [<link>](https://youtu.be/yP9hMdgQBas)
 
 The live deployment was temporary and has been taken down.
 
