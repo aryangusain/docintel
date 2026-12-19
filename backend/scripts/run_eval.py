@@ -177,6 +177,25 @@ def _snapshot(settings: Settings, defaults: RetrievalConfig, inputs: _Inputs) ->
     }
 
 
+def _answer_snapshot(settings: Settings, rpm: float) -> dict[str, Any]:
+    """What an answer run adds to the saved config. Metadata only: never part of a cache key."""
+    system, _ = build_prompt("", [], PLACEHOLDER_NONCE)
+    judge_system, _ = build_judge_prompt("", "", "", "", [], PLACEHOLDER_NONCE)
+    return {
+        "gemini_model": settings.gemini_model,
+        "judge_model": settings.gemini_model,  # the same GeminiLLM answers and judges
+        "thinking_level": settings.gemini_thinking_level,
+        "answer_max_output_tokens": settings.gemini_max_output_tokens,
+        "judge_max_output_tokens": JUDGE_MAX_OUTPUT_TOKENS,
+        "rpm": rpm,
+        "pipeline_version": PIPELINE_VERSION,
+        "prompt_hashes": {
+            "answer_system": hashlib.sha256(system.encode()).hexdigest(),
+            "judge_system": hashlib.sha256(judge_system.encode()).hexdigest(),
+        },
+    }
+
+
 def _print_config(defaults: RetrievalConfig) -> None:
     print("Effective retrieval config (defaults):")
     print(json.dumps(defaults.model_dump(), indent=2))
@@ -309,20 +328,7 @@ def run_answer(args: argparse.Namespace, settings: Settings) -> int:
             "git_sha": _git_state()[0],
             "llm_model": settings.gemini_model,  # answers and judge: one model per run
         }
-        system, _ = build_prompt("", [], PLACEHOLDER_NONCE)
-        judge_system, _ = build_judge_prompt("", "", "", "", [], PLACEHOLDER_NONCE)
-        snapshot = _snapshot(settings, defaults, inputs) | {
-            "gemini_model": settings.gemini_model,
-            "thinking_level": settings.gemini_thinking_level,
-            "answer_max_output_tokens": settings.gemini_max_output_tokens,
-            "judge_max_output_tokens": JUDGE_MAX_OUTPUT_TOKENS,
-            "rpm": args.rpm,
-            "pipeline_version": PIPELINE_VERSION,
-            "prompt_hashes": {
-                "answer_system": hashlib.sha256(system.encode()).hexdigest(),
-                "judge_system": hashlib.sha256(judge_system.encode()).hexdigest(),
-            },
-        }
+        snapshot = _snapshot(settings, defaults, inputs) | _answer_snapshot(settings, args.rpm)
 
         # Retrieval starts: once per question, with the defaults. Failures are saved as failed.
         embedder, reranker, retriever = _models(settings, pool)

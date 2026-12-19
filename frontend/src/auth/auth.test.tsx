@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppRoutes } from '../App'
@@ -105,7 +105,10 @@ describe('login page', () => {
     expect(screen.queryByText(CONFIRM_EMAIL)).not.toBeInTheDocument()
     expect(screen.queryByText('User already registered')).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Log in instead' }))
+    const logInInstead = screen.getByRole('button', { name: 'Log in instead' })
+    // An effect focuses this button; if it ran after the click, it would undo the click's focus.
+    await waitFor(() => expect(logInInstead).toHaveFocus())
+    fireEvent.click(logInInstead)
     expect(screen.getByRole('heading', { name: 'Log in' })).toBeInTheDocument()
     expect(screen.getByLabelText('Email')).toHaveValue('ada@example.com')
     expect(screen.getByLabelText('Password')).toHaveFocus()
@@ -182,7 +185,8 @@ describe('login page', () => {
     fill()
     fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
     const alert = await screen.findByText('Could not reach the sign-in service. Try again.')
-    expect(screen.getByRole('alert')).toHaveFocus()
+    // An effect moves the focus, so it can come just after the text appears.
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveFocus())
     expect(alert).toBeInTheDocument()
   })
 
@@ -206,7 +210,8 @@ describe('login page', () => {
       error: null,
     })
     await signUp()
-    expect(await screen.findByRole('button', { name: 'Log in instead' })).toHaveFocus()
+    const logInInstead = await screen.findByRole('button', { name: 'Log in instead' })
+    await waitFor(() => expect(logInInstead).toHaveFocus()) // an effect moves the focus
   })
 
   it('shows other sign-up errors as-is', async () => {

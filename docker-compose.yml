@@ -1,0 +1,46 @@
+# The whole app on http://localhost. Secrets and settings come from .env next to this file.
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: '3'
+
+services:
+  backend: # not published: reachable only through web
+    build: backend
+    env_file: .env
+    environment:
+      ENVIRONMENT: production # fail fast on missing secrets, load the models at startup
+    volumes:
+      - models:/models
+    healthcheck:
+      # The slim image has no curl. Healthy means serving, not "models loaded" (see the logs).
+      test: ['CMD', 'python', '-c', "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 180s
+      start_interval: 2s
+    restart: unless-stopped
+    logging: *logging
+
+  web:
+    build:
+      context: frontend
+      args: # public values only
+        VITE_SUPABASE_URL: ${SUPABASE_URL}
+        VITE_SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY}
+    ports:
+      - '80:80'
+    volumes:
+      - acme:/var/www/certbot:ro # certificate challenges; empty unless certbot runs
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *logging
+
+volumes:
+  models:
+  acme:

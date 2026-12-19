@@ -34,3 +34,7 @@ eval/sample_corpus/*
 !eval/sample_corpus/README.md
 # Eval run fallbacks and answer cache (Phase 4)
 eval/.cache/
+
+CLAUDE.md
+.claude/
+docs/DESIGN.md

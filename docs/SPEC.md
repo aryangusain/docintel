@@ -39,6 +39,8 @@ Max file 5 MB. Max PDF 50 pages. Max 10 docs/user. Chunk 512 tokens, overlap 64.
 20. Access control: filter by `user_id` inside the SQL before retrieval; Supabase RLS as a second layer.
 21. Pytest (unit plus integration), Vitest, Ruff, ESLint, Prettier, GitHub Actions CI, Docker Compose, Nginx, EC2 deploy, benchmark, demo, teardown.
 
+Deferred: rate limiting with `slowapi`, request IDs and structured JSON logs (see README, Future enhancements).
+
 ## 4. Tech stack per requirement
 
 | Requirement | Technology |
